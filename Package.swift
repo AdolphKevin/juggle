@@ -11,12 +11,15 @@ let package = Package(
     targets: [
         .target(name: "JuggleCore"),
         .target(name: "JuggleHooks"),
+        // 合成声音全是算术，调试构建也要优化，否则点试听要等好几秒
+        .target(name: "JuggleSound", swiftSettings: [.unsafeFlags(["-O"])]),
         .executableTarget(name: "juggle-cli", dependencies: ["JuggleHooks"]),
         .executableTarget(
             name: "Juggle",
-            dependencies: ["JuggleCore", "JuggleHooks"],
+            dependencies: ["JuggleCore", "JuggleHooks", "JuggleSound"],
             swiftSettings: selfTest ? [.define("SELFTEST")] : []
         ),
         .executableTarget(name: "EngineCheck", dependencies: ["JuggleCore"]),
+        .executableTarget(name: "SoundCheck", dependencies: ["JuggleSound"]),
     ]
 )

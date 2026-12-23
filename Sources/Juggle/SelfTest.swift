@@ -2,6 +2,7 @@
 import AppKit
 import Carbon.HIToolbox
 import JuggleCore
+import JuggleSound
 
 /// 在应用内部按真实路径点按钮、敲键盘，并给自己的窗口截图。只编入自检构建。
 @MainActor
@@ -12,14 +13,18 @@ enum SelfTest {
     nonisolated static func start(_ d: AppDelegate) {
         setbuf(stdout, nil)
         let began = Date()
+        func clean() { for k in ["shortcut", "toneFocusEnd", "toneRestEnd", "toneFocusEndFile", "toneRestEndFile", Chime.volumeKey] { UserDefaults.standard.removeObject(forKey: k) } }
         Task { @MainActor in
             await pause(1.2)
             // 两段互不依赖，各用各的数据，可以同时跑
-            if ProcessInfo.processInfo.environment["JG_PART"] == "agents" {
+            if ProcessInfo.processInfo.environment["JG_PART"] == "timeup" {
+                await timeUp(d)
+            } else if ProcessInfo.processInfo.environment["JG_PART"] == "agents" {
                 await feedback(d) { d.statusItem.button!.title.trimmed }
             } else {
                 await run(d)
             }
+            clean()
             print("\n通过 \(passed)，失败 \(failed)")
             // 真人敲的键、点的鼠标会混进来，这时的失败说明不了问题，要重跑
             let touched = [CGEventType.keyDown, .leftMouseDown].contains {
@@ -49,7 +54,7 @@ enum SelfTest {
 
         print("从存盘恢复一个走到一半的钟")
         check("菜单栏写着剩余时间和当前专注", barIs(16...16, "kb-unanswered"), bar())
-        check("快捷键注册成功", !m.hotKeyLabel.contains("占用"), m.hotKeyLabel)
+        check("快捷键默认 ⌥F，注册成功", m.hotKeyLabel == "⌥F", m.hotKeyLabel)
         check("进行时启动不弹窗", !d.clockPanel.isVisible)
         shot(d.statusItem.button!.window!, "01-bar")
 
@@ -109,7 +114,7 @@ enum SelfTest {
         print("时间到")
         fastForward(m, 17 * 60 + 1); await pause(0.5)
         check("小窗自己落下来，但不抢键盘", d.clockPanel.isVisible && !d.clockPanel.isKeyWindow)
-        check("菜单栏变成时间到", bar().hasPrefix("时间到") || bar() == "选择任务", bar())
+        check("菜单栏变成时间到，还在计时", m.state.phase == .overtime && bar() == "时间到 +00:00  kb-unanswered", bar())
         check("metrics 4 轮没看，排最前", names().first == "metrics" && m.engine.unseen(m.engine.sortedItems[0]) == 4, "\(names())")
         shot(d.clockPanel, "06-ended")
 
@@ -122,8 +127,8 @@ enum SelfTest {
         selectAll(d.clockPanel); type("数据量已确认，等评审", d.clockPanel); await pause(0.2)
         check("边写边存", m.engine.main?.note == "数据量已确认，等评审", m.engine.main?.note ?? "nil")
         shot(d.clockPanel, "07-chosen")
-        await clickFooter(x: 338, d.clockPanel)
-        check("开始休息，小窗收起", m.state.phase == .resting && !d.clockPanel.isVisible, "\(m.state.phase)")
+        await clickFooter(x: 330, d.clockPanel)
+        check("点结束并休息，小窗收起", m.state.phase == .resting && !d.clockPanel.isVisible, "\(m.state.phase)")
         check("菜单栏显示休息", ["休息 05:00", "休息 04:59"].contains(bar()), bar())
 
         print("休息完")
@@ -188,6 +193,142 @@ enum SelfTest {
         check("回到 kb 说话，返回标记消失", barIs(24...25, "kb-unanswered"), bar())
     }
 
+    /// 不快进，真的等到时间走完：这一轮还剩几秒，休息 6 秒
+    static func timeUp(_ d: AppDelegate) async {
+        let m = d.model
+        let bar = { d.statusItem.button!.title.trimmed }
+        func wait(_ s: Double, _ ok: () -> Bool) async -> Bool {
+            for _ in 0..<Int(s * 10) { if ok() { return true }; await pause(0.1) }
+            return ok()
+        }
+        print("真的走到时间到")
+        check("先在专注，没有声音", m.state.phase == .running && Chime.playing == nil && !d.clockPanel.isVisible)
+        let ended = await wait(12) { m.state.phase == .overtime }
+        await pause(0.3)
+        check("时间到：不替你停下", ended && bar().hasPrefix("时间到 +00:0") && bar().hasSuffix("  kb-unanswered"), bar())
+        check("时间到：正在响铃", Chime.playing?.isPlaying == true)
+        check("时间到：小窗落下，不抢键盘", d.clockPanel.isVisible && !d.clockPanel.isKeyWindow)
+        await pause(2.1)
+        check("超出的时间一秒一秒往上走", (2...4).contains(Int(bar().dropFirst(8).prefix(2)) ?? 0), bar())
+        shot(d.clockPanel, "18-overtime")
+        await clickFooter(x: 330, d.clockPanel)
+        check("点结束并休息：马上开始休息，小窗收起", m.state.phase == .resting && bar().hasPrefix("休息 00:0") && !d.clockPanel.isVisible, bar())
+        let first = Chime.playing
+        let rested = await wait(9) { m.state.phase == .ready }
+        await pause(0.3)
+        check("休息完：再响一次，等人按开始", rested && Chime.playing !== first && Chime.playing?.isPlaying == true && bar() == "开始 kb-unanswered", bar())
+        shot(d.clockPanel, "19-rest-over")
+        await pause(4)
+        check("铃响完就停，之后不再出声", Chime.playing?.isPlaying == false && m.state.phase == .ready)
+
+        print("设置：时间到之后自动结束")
+        check("右键菜单只剩设置和退出", d.makeMenu().items.map(\.title) == ["设置…", "", "退出 Juggle"], "\(d.makeMenu().items.map(\.title))")
+        d.showClock(auto: true); await pause(0.4)
+        await click(at: CGPoint(x: 23, y: 25), d.clockPanel)
+        guard let w = d.settingsWindow, w.isVisible else { check("点齿轮打开设置窗口", false); return }
+        check("点齿轮打开设置窗口，小窗收起", !d.clockPanel.isVisible)
+        await pause(0.4)
+        shot(w, "20-settings")
+        /// 某类控件在窗口里的位置，从上到下
+        func find(_ kind: String) -> [CGRect] {
+            func all(_ v: NSView) -> [NSView] { v.className.contains(kind) ? [v] : v.subviews.flatMap(all) } // 只要最外层，里面还有同名的零件
+            return all(w.contentView!).map { $0.convert($0.bounds, to: nil) }.sorted { $0.midY > $1.midY }
+        }
+        func press(_ kind: String, _ i: Int, x: CGFloat = 0.5, y: CGFloat = 0.5) async {
+            let r = find(kind)
+            guard r.indices.contains(i) else { check("找到第 \(i) 个 \(kind)", false, "\(r.count)"); return }
+            await click(at: CGPoint(x: r[i].minX + r[i].width * x, y: r[i].minY + r[i].height * y), w)
+        }
+        await press("Stepper", 0, y: 0.75)
+        check("专注时长加一档：30 分钟", m.state.workMinutes == 30, "\(m.state.workMinutes)")
+        await press("Stepper", 0, y: 0.25); await press("Stepper", 0, y: 0.25)
+        check("减两档：20 分钟", m.state.workMinutes == 20, "\(m.state.workMinutes)")
+
+        for (i, name) in ["时间到", "休息结束"].enumerated() {
+            let before = Chime.playing
+            await press("SwiftUIAppKitButton", i)
+            check("点“\(name)”的试听，马上响", Chime.playing !== before && Chime.playing?.isPlaying == true)
+        }
+        let before = Chime.playing
+        // 系统滑块不认模拟的拖动（原生 NSSlider 也一样），这里直接让它变值；真实拖动要人来试
+        func slider(_ v: NSView) -> NSSlider? { (v as? NSSlider) ?? v.subviews.lazy.compactMap(slider).first }
+        let sl = slider(w.contentView!)!
+        sl.doubleValue = 0.25; _ = sl.sendAction(sl.action, to: sl.target); await pause(0.3)
+        check("音量变了就存下来，并响一声", Chime.volume == 0.25 && Chime.playing !== before, "\(Chime.volume)")
+
+        /// 下拉菜单里选一项
+        func choose(_ popup: Int, _ title: String) async {
+            func all(_ v: NSView) -> [NSPopUpButton] { (v as? NSPopUpButton).map { [$0] } ?? v.subviews.flatMap(all) }
+            let p = all(w.contentView!).sorted { $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY }[popup]
+            // 内容在打开的那一刻才生成，所以真的打开它，选完就收
+            var titles: [String] = []
+            let t = Timer(timeInterval: 0.15, repeats: false) { _ in
+                titles = p.menu!.items.map(\.title)
+                if let i = titles.firstIndex(of: title) { p.menu!.performActionForItem(at: i) }
+                p.menu!.cancelTracking()
+            }
+            RunLoop.main.add(t, forMode: .common)
+            p.performClick(nil); await pause(0.3)
+            if popup == 0 { print("     菜单：" + titles.joined(separator: " | ")) }
+            check("菜单里有 \(title)", titles.contains(title), "\(titles)")
+        }
+        var last = Chime.playing
+        await choose(0, "竖琴")
+        check("时间到换成竖琴，选了就响", Chime.choice(.focusEnd) == "harp" && Chime.choice(.restEnd) == "marimba" && Chime.playing !== last && Chime.playing?.isPlaying == true, Chime.choice(.focusEnd))
+        last = Chime.playing
+        await choose(1, "鸟鸣")
+        check("休息结束单独选鸟鸣", Chime.choice(.restEnd) == "birds" && Chime.choice(.focusEnd) == "harp" && Chime.playing !== last, Chime.choice(.restEnd))
+        let mine = FileManager.default.temporaryDirectory.appendingPathComponent("我的铃声.wav")
+        try! Tone.doorbell.wav(.focusEnd).write(to: mine)
+        try? Chime.use(mine, .focusEnd); try? FileManager.default.removeItem(at: mine); await pause(0.2)
+        last = Chime.playing; Chime.play(.focusEnd)
+        check("用自己的音频，原文件删了也能响", Chime.choice(.focusEnd) == "file" && Chime.playing !== last && abs((Chime.playing?.duration ?? 0) - 4.2) < 0.5, "\(Chime.playing?.duration ?? 0)")
+        let bad = FileManager.default.temporaryDirectory.appendingPathComponent("坏的.mp3")
+        try! Data("不是音频".utf8).write(to: bad)
+        var refused = false; do { try Chime.use(bad, .focusEnd) } catch { refused = true }
+        check("放不了的文件会拒绝，原来选的不变", refused && Chime.fileName(.focusEnd) == "我的铃声.wav")
+
+        print("快捷键：录制")
+        await press("SwiftUIAppKitButton", 2)
+        check("点一下进入录制", d.hotKey.recording)
+        shot(w, "22-recording")
+        await queueKey(kVK_ANSI_K, "k", w)
+        check("单独一个字母不收，说明原因", d.hotKey.recording && d.hotKey.current == .standard && d.hotKey.problem != nil)
+        await queueKey(kVK_ANSI_K, "k", w, [.control, .option])
+        check("录成 ⌃⌥K，马上生效", !d.hotKey.recording && d.hotKey.current.label == "⌃⌥K" && m.hotKeyLabel == "⌃⌥K", m.hotKeyLabel)
+        check("存得住", HotKey(action: {}).current.label == "⌃⌥K")
+        d.hotKey.startRecording(); await queueKey(kVK_Escape, "\u{1b}", w)
+        check("Esc 取消，不变", !d.hotKey.recording && m.hotKeyLabel == "⌃⌥K")
+        d.hotKey.startRecording(); await queueKey(kVK_Space, " ", w, .command)
+        let blocked = Shortcut(keyCode: kVK_Space, modifiers: cmdKey, key: "空格").usedBySystem
+        check("系统在用的键会提示换一个", !blocked || (m.hotKeyLabel == "⌃⌥K" && d.hotKey.problem?.contains("系统") == true), "\(blocked) \(m.hotKeyLabel) \(d.hotKey.problem ?? "")")
+        print("     ⌘空格 被系统占用：\(blocked)")
+        shot(w, "23-custom")
+        d.hotKey.set(.standard)
+        check("能恢复默认 ⌥F", m.hotKeyLabel == "⌥F" && d.hotKey.problem == nil)
+
+        check("默认是手动结束", !m.state.autoEnd)
+        await press("FocusRingNSButton", 1)
+        check("选自动结束，马上生效", m.state.autoEnd)
+
+        await press("PlatformSwitch", 1)
+        let hooks = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CODEX_HOME"]!).appendingPathComponent("hooks.json")
+        check("打开 Codex 接入，写进配置", (try? String(contentsOf: hooks, encoding: .utf8))?.contains("hook codex") == true)
+        shot(w, "21-settings-changed")
+        await press("PlatformSwitch", 1)
+        check("关掉就移除", (try? String(contentsOf: hooks, encoding: .utf8))?.contains("hook codex") != true)
+        w.performClose(nil); await pause(0.2)
+        check("能关掉设置窗口", !w.isVisible)
+        d.openSettings(); await pause(0.2)
+        check("还能再打开", d.settingsWindow?.isVisible == true)
+        d.settingsWindow?.close()
+
+        m.act { $0.setLengths(work: 0.05, rest: 0.1); $0.startClock(now: Date()) }
+        let byItself = await wait(6) { m.state.phase == .resting }
+        await pause(0.3)
+        check("到点自己开始休息，也响铃", byItself && bar().hasPrefix("休息 00:0") && Chime.playing?.isPlaying == true && d.clockPanel.isVisible, bar())
+    }
+
     /// 试用反馈里的几条，按当时的步骤走一遍
     static func feedback(_ d: AppDelegate, _ bar: () -> String) async {
         let m = d.model
@@ -245,7 +386,7 @@ enum SelfTest {
 
     static func fastForward(_ m: AppModel, _ s: TimeInterval) {
         var event: EngineEvent?
-        m.act { event = $0.tick(now: Date().addingTimeInterval(s), gap: 1, idle: 0) }
+        m.act { event = $0.tick(now: Date().addingTimeInterval(s)) }
         if let event { m.onEvent(event) }
     }
 
@@ -270,6 +411,13 @@ enum SelfTest {
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil,
                 characters: ch, charactersIgnoringModifiers: ch, isARepeat: false, keyCode: UInt16(code))!)
         }
+    }
+
+    /// 从事件队列走，和真的按键一样会经过监听
+    static func queueKey(_ code: Int, _ ch: String, _ w: NSWindow, _ flags: NSEvent.ModifierFlags = []) async {
+        NSApp.postEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: w.windowNumber, context: nil, characters: ch, charactersIgnoringModifiers: ch, isARepeat: false, keyCode: UInt16(code))!, atStart: false)
+        await pause(0.2)
     }
 
     static func click(at q: CGPoint, _ w: NSWindow) async {

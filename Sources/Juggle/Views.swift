@@ -8,6 +8,7 @@ private let tomato = Color(red: 0.93, green: 0.35, blue: 0.27)
 struct ClockPanelView: View {
     @ObservedObject var model: AppModel
     var openCapture: () -> Void
+    var openSettings: () -> Void
     var close: () -> Void
 
     @SwiftUI.State private var newItem = ""
@@ -53,21 +54,22 @@ struct ClockPanelView: View {
                 } else {
                     titleRow("接下来专注什么？", "还剩 \(model.timeLeft)")
                 }
-            case .overtime, .between:
+            case .overtime:
+                titleRow("时间到了", "超出 \(model.timeOver)")
+                if let main = engine.main { NoteField(model: model, item: main, label: "\(main.name) 做到哪了？") }
+            case .between:
                 if let main = engine.main {
-                    titleRow(s.phase == .overtime ? "时间到了" : "这一轮结束了", nil)
+                    titleRow("这一轮结束了", nil)
                     NoteField(model: model, item: main, label: "\(main.name) 做到哪了？")
                 } else {
                     titleRow(s.items.isEmpty ? "想专注做什么？" : "接下来专注什么？", nil)
                 }
             case .resting:
                 titleRow("休息一下", "还剩 \(model.timeLeft)")
-                if let next = engine.next { nextLine(next) }
+                lastAndNext
             case .ready:
-                if let next = engine.next {
-                    titleRow("休息结束", nil)
-                    nextLine(next)
-                }
+                titleRow("休息结束", nil)
+                lastAndNext
             }
         }
     }
@@ -82,10 +84,16 @@ struct ClockPanelView: View {
         }
     }
 
+    /// 刚才那个做到哪了，下一轮做哪个
+    @ViewBuilder private var lastAndNext: some View {
+        if let main = engine.main { NoteField(model: model, item: main, label: "\(main.name) 做到哪了？") }
+        if let next = engine.next { nextLine(next) }
+    }
+
     private func nextLine(_ next: Item) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("下一轮：\(next.name)").font(.system(size: 13))
-            if !next.note.isEmpty { noteLine(next.note) }
+            if !next.note.isEmpty && next.id != s.mainID { noteLine(next.note) }
         }
     }
 
@@ -243,6 +251,8 @@ struct ClockPanelView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
+            Button(action: openSettings) { Image(systemName: "gearshape").font(.system(size: 12)).contentShape(Rectangle()) }
+                .buttonStyle(.plain).foregroundStyle(.secondary).help("设置")
             Text("\(model.hotKeyLabel) \(hotKeyHint)").font(.system(size: 11)).foregroundStyle(.secondary)
             Spacer()
             switch s.phase {
@@ -251,7 +261,9 @@ struct ClockPanelView: View {
                 if s.insertion == nil {
                     Button("新建任务") { openCapture() }.buttonStyle(ActionStyle())
                 }
-            case .overtime, .between:
+            case .overtime:
+                Button("结束并休息 \(restText)") { model.act { $0.rest(now: Date()) }; close() }.buttonStyle(ActionStyle(primary: true))
+            case .between:
                 if engine.main != nil {
                     Button("开始下一轮") { start() }.buttonStyle(ActionStyle()).disabled(s.nextID == nil)
                     Button("休息 \(restText)") { model.act { $0.rest(now: Date()) }; close() }.buttonStyle(ActionStyle(primary: true))

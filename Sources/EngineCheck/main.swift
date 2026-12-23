@@ -15,8 +15,10 @@ func fresh() -> (Engine, flow: UUID, kb: UUID, metrics: UUID) {
     let e = Engine()
     return (e, e.addItem("flowboard")!, e.addItem("kb-unanswered")!, e.addItem("metrics")!)
 }
-func tick(_ e: Engine, _ min: Double, gap: Double = 1, idle: Double = 0) -> EngineEvent? {
-    e.tick(now: at(min), gap: gap, idle: idle)
+func tick(_ e: Engine, _ min: Double) -> EngineEvent? { e.tick(now: at(min)) }
+/// 半分钟一次地走过去，返回途中的动静
+func pass(_ e: Engine, _ from: Double, _ to: Double) -> [EngineEvent] {
+    stride(from: from, through: to, by: 0.5).compactMap { tick(e, $0) }
 }
 
 scene("一轮走完") {
@@ -26,14 +28,15 @@ scene("一轮走完") {
     e.chooseMain(kb); e.startClock(now: t0)
     check("选了当前专注就开始，当前专注是 kb", e.state.phase == .running && e.main?.name == "kb-unanswered")
     check("24:59 时没有任何动静", tick(e, 24.98) == nil)
-    check("25:00 时间到", tick(e, 25) == .clockEnded && e.state.phase == .overtime)
+    check("25:00 时间到，提醒一次，但不替你停下", tick(e, 25) == .clockEnded && e.state.phase == .overtime && e.over(at(26)) == 60)
     check("当前专注算刚看过，其余两件各 1 轮没看",
           e.unseen(e.item(kb)!) == 0 && e.unseen(e.item(flow)!) == 1 && e.unseen(e.item(metrics)!) == 1)
     e.glance(flow)
     check("顺带看过之后算刚看过", e.unseen(e.item(flow)!) == 0)
     check("最久没看的排最前", e.sortedItems.first?.name == "metrics")
     e.setNote(kb, "  倾向方案 A \n"); e.chooseMain(metrics); e.rest(now: at(26))
-    check("休息中，留的话还在", e.state.phase == .resting && e.item(kb)?.note == "倾向方案 A")
+    check("手动结束后马上休息 5 分钟", e.state.phase == .resting && e.state.restEnd == at(31))
+    check("休息中，留的话还在", tick(e, 30.9) == nil && e.item(kb)?.note == "倾向方案 A")
     check("休息 5 分钟后等人回来，不自动开始", tick(e, 31) == .restEnded && e.state.phase == .ready)
     check("放着不管也不会自己开始", tick(e, 90) == nil && e.state.phase == .ready)
     e.startClock(now: at(90))
@@ -51,7 +54,9 @@ scene("插入任务") {
     check("完成的插入任务，算进今天已完成", e.doneToday(at(4)).map(\.item.name) == ["整理设计"])
     e.undoReturn()
     check("按错了能回到插入任务，已完成里也撤掉", e.state.insertion == "整理设计" && e.doneToday(at(4)).isEmpty)
-    _ = tick(e, 25); e.rest(now: at(25))
+    _ = tick(e, 25)
+    check("时间到时手上的插入任务不受影响", e.state.insertion == "整理设计")
+    e.rest(now: at(25))
     check("时间到还没做完的插入任务进稍后做，不丢", e.state.insertion == nil && e.state.later.map(\.name) == ["订机票", "整理设计"])
 }
 
@@ -87,29 +92,64 @@ scene("久没看的事成为当前专注") {
     check("只看了 2 分钟就停，不算看过", e.unseen(e.item(metrics)!) == 3)
 }
 
-scene("时间到不理它") {
+scene("时间到了还在继续做") {
     let (e, flow, kb, _) = fresh()
     e.chooseMain(kb); e.startClock(now: t0); _ = tick(e, 25)
-    check("接下来 25 分钟不再出声", tick(e, 26) == nil && tick(e, 49.9) == nil)
-    check("又满一轮才再提醒一次", tick(e, 50) == .stillGoing && e.state.phase == .overtime)
-    check("其他事累计到 2 轮没看", e.unseen(e.item(flow)!) == 2 && e.unseen(e.item(kb)!) == 0)
+    check("接下来 25 分钟不再出声", pass(e, 25.5, 49.5).isEmpty)
+    check("又满一轮再提醒一次，仍不替你停下", tick(e, 50) == .stillGoing && e.state.phase == .overtime)
+    check("其他任务累计到 2 轮没看", e.unseen(e.item(flow)!) == 2 && e.unseen(e.item(kb)!) == 0)
+    e.rest(now: at(52))
+    check("结束时才开始休息，专注算 52 分钟", e.state.restEnd == at(57) && e.focusToday(at(55)) == 52 * 60)
+    check("没选下一轮，就先当作接着做刚才那个", e.next?.id == kb)
+    e.chooseMain(kb)
+    check("再点它一下是确认，不是取消", e.next?.id == kb)
+    check("休息完响一次，等人按开始，之后不再出声", pass(e, 52.5, 90) == [.restEnded] && e.state.phase == .ready)
 }
 
-scene("人走开或电脑睡着") {
-    var (e, flow, kb, _) = fresh()
-    e.chooseMain(kb); e.startClock(now: t0); _ = tick(e, 25)
-    check("时间到后 3 分钟没碰键鼠，停下来等人", tick(e, 28.1, idle: 186) == .leftDesk && e.state.phase == .between)
-    check("离开两小时也不多算", tick(e, 150) == nil && e.unseen(e.item(flow)!) == 1)
-    check("回来还能补“做到哪了”", e.main?.name == "kb-unanswered")
-    (e, flow, kb, _) = fresh()
-    e.chooseMain(kb); e.startClock(now: t0)
-    check("进行时合盖两小时，只算一轮", tick(e, 120, gap: 7000) == .clockEnded && e.state.phase == .between && e.unseen(e.item(flow)!) == 1)
+scene("设置：时间到之后自动结束") {
+    let (e, _, kb, _) = fresh()
+    check("默认是手动结束", !e.state.autoEnd)
+    e.setAutoEnd(true, now: t0); e.chooseMain(kb); e.startClock(now: t0)
+    check("到点自动开始休息 5 分钟", tick(e, 25) == .clockEnded && e.state.phase == .resting && e.state.restEnd == at(30))
+    check("专注只算到点为止", e.focusToday(at(28)) == 25 * 60)
+    check("设置存得住", (try! JSONDecoder().decode(State.self, from: JSONEncoder().encode(e.state))).autoEnd)
+    let (g, _, k2, _) = fresh(); g.chooseMain(k2); g.startClock(now: t0); _ = tick(g, 25)
+    g.setAutoEnd(true, now: at(27))
+    check("已经超时了才改成自动，当场开始休息", g.state.phase == .resting && g.state.restEnd == at(32))
+}
+
+scene("时间到之后，什么时候结束只由人决定") {
+    func running(_ to: Double? = nil, auto: Bool = false) -> (Engine, flow: UUID, kb: UUID) {
+        let (e, flow, kb, _) = fresh(); e.setAutoEnd(auto, now: t0); e.chooseMain(kb); e.startClock(now: t0)
+        if let to { _ = pass(e, 25, to) }
+        return (Engine(state: try! JSONDecoder().decode(State.self, from: JSONEncoder().encode(e.state))), flow, kb)
+    }
+    var (e, flow, kb) = running()
+    check("放着三小时不动，也不替人结束，每满一轮提醒一次", pass(e, 25, 205) == [.clockEnded] + Array(repeating: .stillGoing, count: 7) && e.state.phase == .overtime)
+    check("这段时间都算专注", e.focusToday(at(205)) == 205 * 60)
+    (e, flow, kb) = running()
+    check("到点那一刻正好在重启：照样提醒，接着计时", tick(e, 25.5) == .clockEnded && e.state.phase == .overtime && e.focusToday(at(26)) == 26 * 60)
+    (e, flow, kb) = running(27)
+    check("超时中重启，几秒后接着计时", tick(e, 27.2) == nil && e.state.phase == .overtime && e.focusToday(at(28)) == 28 * 60)
+    (e, flow, kb) = running(27)
+    check("超时中合盖四小时：睡着的不算，也不替人结束", tick(e, 267) == nil && e.state.phase == .overtime && e.focusToday(at(268)) == 28 * 60 && e.over(at(268)) == 3 * 60)
+    e.rest(now: at(269))
+    check("人点了结束，才开始休息 5 分钟", e.state.phase == .resting && e.state.restEnd == at(274) && e.focusToday(at(280)) == 29 * 60)
+    (e, flow, kb) = running()
+    check("进行中合盖两小时：醒来提醒一次，等人结束", tick(e, 120) == .clockEnded && e.state.phase == .overtime && tick(e, 121) == nil)
+    check("只算一轮，专注算到点为止再加醒来之后", e.unseen(e.item(flow)!) == 1 && e.focusToday(at(121)) == 26 * 60 && e.main?.id == kb)
+    (e, flow, kb) = running(auto: true)
+    check("选了自动结束，3 分钟后才醒：还能休息 2 分钟", tick(e, 28) == .clockEnded && e.state.phase == .resting && e.state.restEnd == at(30))
+    (e, flow, kb) = running(auto: true)
+    check("选了自动结束，合盖两小时：只提醒一次", tick(e, 120) == .restEnded && e.state.phase == .ready && tick(e, 121) == nil)
 }
 
 scene("提前结束") {
     let (e, flow, kb, _) = fresh()
     e.chooseMain(kb); e.startClock(now: t0); e.endEarly(now: at(5))
     check("5 分钟就停，不算一轮", e.state.phase == .between && e.unseen(e.item(flow)!) == 0)
+    let (g, _, k2, _) = fresh(); g.chooseMain(k2); g.startClock(now: t0); g.endEarly(now: at(20)); g.rest(now: at(21))
+    check("提前结束后也能点休息，从点的时候算 5 分钟", g.state.phase == .resting && g.state.restEnd == at(26))
     e.chooseMain(kb); e.startClock(now: at(10)); e.endEarly(now: at(30))
     check("20 分钟停，算一轮", e.unseen(e.item(flow)!) == 1)
 }
@@ -167,7 +207,7 @@ scene("Agent：切换、顺带看过、挂返回") {
     check("下次又停下，重新算等你", e.status(kb) == .waiting(since: at(13), text: "又停了"))
 }
 
-scene("Agent：没有 Agent 的当前专注、⌥S、补录") {
+scene("Agent：没有 Agent 的当前专注、插入任务、补录") {
     let (e, flow, kb, _) = fresh()
     e.claim(dir: "/w/f", to: flow)
     e.chooseMain(kb); e.startClock(now: t0)
@@ -177,7 +217,7 @@ scene("Agent：没有 Agent 的当前专注、⌥S、补录") {
     check("从手写的事离开，也挂返回", e.main?.id == flow && e.tail?.id == kb)
     e.chooseMain(kb); e.doNow("整理设计")
     e.agentSaid(session: "f", agent: "codex", dir: "/w/f", at: at(3)); e.agentSaid(session: "f", agent: "codex", dir: "/w/f", at: at(4))
-    check("⌥S 插入任务期间，Agent 动静不改当前专注也不丢插入任务", e.main?.id == kb && e.state.insertion == "整理设计")
+    check("插入任务期间，Agent 动静不改当前专注也不丢插入任务", e.main?.id == kb && e.state.insertion == "整理设计")
 }
 
 scene("Agent：归到哪件事") {
@@ -269,10 +309,10 @@ scene("今天专注了多久") {
     check("到点后继续做的也算，休息不算", min(31) == 27)
     _ = tick(e, 32); e.startClock(now: at(40)); e.endEarly(now: at(45))
     check("提前结束，做了多久算多久", min(60) == 32)
-    e.chooseMain(kb); e.startClock(now: at(60)); _ = tick(e, 85); _ = tick(e, 95, idle: 200)
-    check("到点后走开的那几分钟不算", min(200) == 32 + 32)
-    let (g, _, k2, _) = fresh(); g.chooseMain(k2); g.startClock(now: t0); _ = tick(g, 120, gap: 7000)
-    check("合盖睡着的时间不算", Int(g.focusToday(at(121)) / 60) == 25)
+    e.chooseMain(kb); e.startClock(now: at(60)); _ = pass(e, 85, 95); e.rest(now: at(95))
+    check("到点后没结束就一直算，直到人手动结束", min(200) == 32 + 35)
+    let (g, _, k2, _) = fresh(); g.chooseMain(k2); g.startClock(now: t0); _ = tick(g, 120)
+    check("合盖睡着的时间不算", g.focusToday(at(120)) == 25 * 60 && g.focusToday(at(121)) == 26 * 60)
 }
 
 scene("一件事里有几个 Agent") {

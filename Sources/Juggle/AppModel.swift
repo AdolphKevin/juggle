@@ -12,7 +12,8 @@ final class AppModel: ObservableObject {
     var onEvent: (EngineEvent) -> Void = { _ in }
     private let file: URL
     private var timer: Timer?
-    private var lastTick = Date()
+    /// 没开着的时候时间到了，开起来再补上提醒
+    private var missed: EngineEvent?
     /// 只要开着就别给它降速，否则菜单栏的时间会停住不走
     private let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "菜单栏计时")
     private let titleQueue = DispatchQueue(label: "juggle.titles", qos: .utility)
@@ -38,8 +39,7 @@ final class AppModel: ObservableObject {
         engine = Engine(state: saved)
         state = saved
         drainInbox()
-        // 上次退出到现在隔了多久，按“电脑睡过”处理
-        _ = engine.tick(now: Date(), gap: .infinity, idle: 0)
+        missed = engine.tick(now: Date())
         sync()
     }
 
@@ -48,19 +48,19 @@ final class AppModel: ObservableObject {
         t.tolerance = 0.2
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        if let missed { // 菜单栏图标就位后再弹
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.onEvent(missed) }
+        }
+        missed = nil
     }
 
     func tick(_ date: Date) {
-        let gap = date.timeIntervalSince(lastTick)
-        lastTick = date
         now = date
         drainInbox()
         if date >= nextTitleCheck { nextTitleCheck = date.addingTimeInterval(5); refreshTitles() }
-        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-        if let event = engine.tick(now: date, gap: gap, idle: idle) {
-            sync()
-            onEvent(event)
-        }
+        let event = engine.tick(now: date)
+        if event != nil || engine.state.aliveAt != state.aliveAt { sync() }
+        if let event { onEvent(event) }
     }
 
     /// 收 Agent 接入的消息。只改状态，不弹窗、不出声。
@@ -122,8 +122,12 @@ final class AppModel: ObservableObject {
     // MARK: 菜单栏文字
 
     /// 剩余时间，逐秒走：16:42
-    var timeLeft: String {
-        let s = max(0, Int(ceil(engine.remaining(now))))
+    var timeLeft: String { clock(ceil(engine.remaining(now))) }
+    /// 时间到后超出多久：03:12
+    var timeOver: String { clock(engine.over(now)) }
+
+    private func clock(_ t: TimeInterval) -> String {
+        let s = max(0, Int(t))
         return String(format: "%02d:%02d", s / 60, s % 60)
     }
 
@@ -142,8 +146,7 @@ final class AppModel: ObservableObject {
             }
             return "\(m)  \(engine.main?.name.clipped(engine.tail == nil ? String.widthLimit : 14) ?? "选择任务")" + tailText
         case .overtime:
-            let over = Int(now.timeIntervalSince(state.end ?? now) / 60)
-            return (over < 1 ? "时间到" : "+\(over) 分钟") + "  " + (state.insertion ?? engine.main?.name ?? "").clipped(String.widthLimit) + (state.insertion == nil ? tailText : "")
+            return "时间到 +\(timeOver)  " + (state.insertion ?? engine.main?.name ?? "").clipped(14) + (state.insertion == nil ? tailText : "")
         case .resting: return "休息 \(timeLeft)"
         case .ready: return "开始 \(engine.next?.name.clipped(String.widthLimit) ?? "")"
         case .between: return state.items.isEmpty ? "Juggle" : "选择任务"
@@ -154,7 +157,7 @@ final class AppModel: ObservableObject {
 
     var progress: Double {
         switch state.phase {
-        case .running: return engine.remaining(now) / max(1, state.workMinutes * 60)
+        case .running: return engine.remaining(now) / max(1, (state.end ?? now).timeIntervalSince(state.start ?? now)) // 中途改了时长也不跳
         case .resting: return engine.remaining(now) / max(1, state.restMinutes * 60)
         default: return 0
         }

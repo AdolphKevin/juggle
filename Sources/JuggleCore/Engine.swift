@@ -100,7 +100,7 @@ public struct Later: Codable, Identifiable, Equatable {
 public enum Phase: String, Codable {
     case between    // 没在计时，等着选当前专注
     case running    // 进行时
-    case overtime   // 时间到了，但人还在继续做
+    case overtime   // 时间到了，接着计时，等人手动结束
     case resting    // 休息
     case ready      // 休息完，当前专注已选好，等人回来按一下
 }
@@ -109,7 +109,7 @@ public struct State: Codable, Equatable {
     public var items: [Item] = []
     public var later: [Later] = []
     public var phase: Phase = .between
-    /// 当前当前专注；时间到后保留着，用来问“做到哪了”
+    /// 当前专注；到下一轮开始前都保留着，用来问“做到哪了”
     public var mainID: UUID?
     /// 下一轮的当前专注
     public var nextID: UUID?
@@ -121,8 +121,13 @@ public struct State: Codable, Equatable {
     public var mainsThisClock: [UUID] = []
     public var start: Date?
     public var end: Date?
-    public var nextChime: Date?
     public var restEnd: Date?
+    /// 时间到后自动结束专注、开始休息；默认不自动，等人手动结束
+    public var autoEnd = false
+    /// 超时中又走满一轮时，再提醒一次
+    public var nextChime: Date?
+    /// 超时中最近一次确认程序还醒着；电脑睡过或重启过，靠它知道哪一段不该算
+    public var aliveAt: Date?
     public var workMinutes: Double = 25
     public var restMinutes: Double = 5
     public var talks: [Talk] = []
@@ -156,8 +161,10 @@ public struct State: Codable, Equatable {
         mainsThisClock = try get(.mainsThisClock, [])
         start = try c.decodeIfPresent(Date.self, forKey: .start)
         end = try c.decodeIfPresent(Date.self, forKey: .end)
-        nextChime = try c.decodeIfPresent(Date.self, forKey: .nextChime)
         restEnd = try c.decodeIfPresent(Date.self, forKey: .restEnd)
+        autoEnd = try get(.autoEnd, false)
+        nextChime = try c.decodeIfPresent(Date.self, forKey: .nextChime)
+        aliveAt = try c.decodeIfPresent(Date.self, forKey: .aliveAt)
         workMinutes = try get(.workMinutes, 25)
         restMinutes = try get(.restMinutes, 5)
         talks = try get(.talks, [])
@@ -175,8 +182,7 @@ public struct State: Codable, Equatable {
 
 public enum EngineEvent: Equatable {
     case clockEnded     // 时间到
-    case stillGoing     // 时间到后没理，又走满了一轮
-    case leftDesk       // 时间到后人走开了
+    case stillGoing     // 时间到后没结束，又走满了一轮
     case restEnded      // 休息结束
 }
 
@@ -186,10 +192,8 @@ public final class Engine {
     private var lastRemoved: (item: Item, index: Int, wasMain: Bool, wasNext: Bool)?
     private var lastInsertion: String?
 
-    /// 时间到后多久没碰键盘鼠标，就当人已经离开
-    public static let leaveAfterIdle: TimeInterval = 180
-    /// 两次心跳隔了这么久，说明电脑睡过
-    public static let sleepGap: TimeInterval = 120
+    /// 晚了这么久才发现，说明电脑睡过或程序没开着
+    static let sleepGap: TimeInterval = 120
 
     public init(state: State = State()) { self.state = state }
 
@@ -353,8 +357,9 @@ public final class Engine {
         state.mainsThisClock = [next]
         state.start = now
         state.end = now.addingTimeInterval(state.workMinutes * 60)
-        state.nextChime = nil
         state.restEnd = nil
+        state.nextChime = nil
+        state.aliveAt = nil
         state.phase = .running
         lastRemoved = nil
         lastInsertion = nil
@@ -368,16 +373,39 @@ public final class Engine {
         state.phase = .between
     }
 
+    /// 结束专注，开始休息
     public func rest(now: Date) {
         guard state.phase == .overtime || state.phase == .between else { return }
-        settle(now)
+        beginRest(from: now)
+    }
+
+    private func beginRest(from: Date) {
+        settle(from)
         insertionToLater()
-        state.mainID = nil
         state.tailID = nil
+        // 没选就先当作接着做刚才这件，休息时随时能换
+        if state.nextID == nil, let main {
+            state.nextID = main.id
+            state.nextIsAuto = true
+        }
         state.nextChime = nil
-        state.restEnd = now.addingTimeInterval(state.restMinutes * 60)
+        state.aliveAt = nil
+        state.restEnd = from.addingTimeInterval(state.restMinutes * 60)
         state.phase = .resting
     }
+
+    private func endRest() {
+        state.restEnd = nil
+        state.phase = state.nextID == nil ? .between : .ready
+    }
+
+    public func setAutoEnd(_ on: Bool, now: Date) {
+        state.autoEnd = on
+        if on && state.phase == .overtime { beginRest(from: now) }
+    }
+
+    /// 已经超出多久
+    public func over(_ now: Date) -> TimeInterval { max(0, now.timeIntervalSince(state.end ?? now)) }
 
     public func setLengths(work: Double, rest: Double) {
         state.workMinutes = work
@@ -505,7 +533,7 @@ public final class Engine {
             }
             return
         }
-        // ⌥S 插入任务由你自己收尾；补录开始前的动静也不算
+        // 插入任务由你自己收尾；补录开始前的动静也不算
         guard state.insertion == nil, at >= state.start ?? .distantPast else { return }
         guard let p = state.mainID else { switchMain(to: x, leaveTail: false); return }
         if p == x {
@@ -650,39 +678,48 @@ public final class Engine {
 
     // MARK: 走时
 
-    /// 每秒叫一次。gap：离上次叫隔了多久；idle：多久没碰键盘鼠标。
-    public func tick(now: Date, gap: TimeInterval, idle: TimeInterval) -> EngineEvent? {
+    /// 每秒叫一次。时间到后接着计时，什么时候结束只由人决定，不去猜他在不在。
+    /// 选了自动结束的，到点直接休息。电脑睡着的时间不算专注，但也不替人结束。
+    public func tick(now: Date) -> EngineEvent? {
         switch state.phase {
         case .running:
             guard let end = state.end, now >= end else { return nil }
             completeClock()
-            if gap > Self.sleepGap {
-                settle(end) // 睡着的时间不算专注
-                state.phase = .between
-            } else {
-                state.phase = .overtime
-                state.nextChime = end.addingTimeInterval(state.workMinutes * 60)
+            if state.autoEnd {
+                beginRest(from: end)
+                guard let restEnd = state.restEnd, now >= restEnd else { return .clockEnded }
+                endRest() // 连休息都睡过去了，只提醒一次
+                return .restEnded
             }
+            state.phase = .overtime
+            state.nextChime = end.addingTimeInterval(state.workMinutes * 60)
+            state.aliveAt = now
+            if now.timeIntervalSince(end) > Self.sleepGap { skip(from: end, to: now) }
             return .clockEnded
         case .overtime:
-            if gap > Self.sleepGap || idle > Self.leaveAfterIdle {
-                settle(max(state.end ?? now, now.addingTimeInterval(-max(idle, gap)))) // 走开的那几分钟不算
-                state.phase = .between
-                state.nextChime = nil
-                return .leftDesk
-            }
+            let alive = state.aliveAt ?? now
+            if now.timeIntervalSince(alive) > Self.sleepGap { skip(from: alive, to: now) }
+            if state.aliveAt == nil || now.timeIntervalSince(alive) >= 30 { state.aliveAt = now }
             guard let chime = state.nextChime, now >= chime else { return nil }
             completeClock()
             state.nextChime = chime.addingTimeInterval(state.workMinutes * 60)
             return .stillGoing
         case .resting:
             guard let end = state.restEnd, now >= end else { return nil }
-            state.restEnd = nil
-            state.phase = state.nextID == nil ? .between : .ready
+            endRest()
             return .restEnded
         case .between, .ready:
             return nil
         }
+    }
+
+    /// 电脑睡着、程序没开着的这一段不算，超出的时间也不包括它
+    private func skip(from: Date, to: Date) {
+        settle(from)
+        state.countingFrom = to
+        let gap = to.timeIntervalSince(from)
+        state.end = state.end?.addingTimeInterval(gap)
+        state.nextChime = state.nextChime?.addingTimeInterval(gap)
     }
 
     // MARK: 内部

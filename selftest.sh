@@ -1,9 +1,13 @@
 #!/bin/zsh
-# 界面自检：用独立的数据目录，不碰正式数据。截图在 $1（默认 /tmp/juggle-shots）
+# 界面自检：用独立的数据目录，不碰正式数据。截图在 $1（默认 /tmp/juggle-shots），$2 可只跑一段
 set -e
 cd "${0:A:h}"
 SHOTS="${1:-/tmp/juggle-shots}"
 mkdir -p "$SHOTS"
+# 两次自检同时跑会互相抢键盘
+LOCK=/tmp/juggle-selftest.pid
+if [[ -f $LOCK ]] && kill -0 $(<$LOCK) 2>/dev/null; then echo "已经有一次自检在跑（进程 $(<$LOCK)）"; exit 4; fi
+echo $$ > $LOCK # 跑完不用删，进程不在了就不算数
 LOG=$(mktemp)
 JG_SELFTEST=1 swift build --scratch-path .build-selftest > $LOG 2>&1 || { grep error $LOG; echo "编译没过，没有自检"; exit 1; } # 否则会拿旧程序来测
 
@@ -16,12 +20,13 @@ quiet() {
   echo "一直有人在用电脑，main 没有跑"; return 3
 }
 
-# 两段互不依赖，各用一份数据。agents 不用键盘，马上跑
+# 三段互不依赖，各用一份数据。agents、timeup 不用键盘，马上跑
 part() {
 DATA=$(mktemp -d)
-python3 - "$DATA/state.json" <<'P'
+python3 - "$DATA/state.json" $1 <<'P'
 import json, sys, time, uuid
 now = time.time() - 978307200
+quick = sys.argv[2] == "timeup"  # 真的等到时间走完
 ids = [str(uuid.uuid4()).upper() for _ in range(3)]
 json.dump({
   "items": [
@@ -29,18 +34,22 @@ json.dump({
     {"id": ids[1], "name": "kb-unanswered", "note": "", "seenAt": 12},
     {"id": ids[2], "name": "metrics", "note": "只差整理上线说明", "seenAt": 9}],
   "later": [], "phase": "running", "mainID": ids[1], "clockIndex": 12, "mainsThisClock": [ids[1]],
-  "start": now - 480, "end": now + 17*60 - 2, "workMinutes": 25, "restMinutes": 5}, open(sys.argv[1], "w"))
+  "start": now - 480, "end": now + (6 if quick else 17*60 - 2), "workMinutes": 25, "restMinutes": 0.1 if quick else 5}, open(sys.argv[1], "w"))
 P
-JG_PART=$1 JG_TOOL="$PWD/.build-selftest/debug/juggle-cli" JUGGLE_HOME="$DATA" JG_SHOTS="$SHOTS" .build-selftest/debug/Juggle &
+mkdir -p $DATA/claude $DATA/codex # 接入开关只碰这里，不碰真的配置
+CLAUDE_CONFIG_DIR=$DATA/claude CODEX_HOME=$DATA/codex JG_PART=$1 JG_TOOL="$PWD/.build-selftest/debug/juggle-cli" JUGGLE_HOME="$DATA" JG_SHOTS="$SHOTS" .build-selftest/debug/Juggle &
 PID=$!
 ( sleep 60 >&- 2>&-; echo '超时，卡在：'; sample $PID 1 -mayDie 2>/dev/null | grep -E '^ +[+!:| ]*[0-9]+ ' | head -25 | cut -c1-170; kill $PID 2>/dev/null ) & GUARD=$!
 CODE=0; wait $PID || CODE=$?
 kill $GUARD 2>/dev/null || true
 return $CODE
 }
-A=$(mktemp); B=$(mktemp); CODE=0
+[[ -n "$2" ]] && { part $2; exit $?; } # 只跑一段：./selftest.sh 截图目录 timeup
+A=$(mktemp); B=$(mktemp); C=$(mktemp); CODE=0
 { quiet && part main } > $A 2>&1 & P1=$!
 part agents > $B 2>&1 & P2=$!
+part timeup > $C 2>&1 & P3=$!
 wait $P2 || CODE=1; cat $B
+wait $P3 || CODE=1; cat $C
 wait $P1 || CODE=$?; cat $A
 exit $CODE

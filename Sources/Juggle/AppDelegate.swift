@@ -3,6 +3,7 @@ import Combine
 import SwiftUI
 import JuggleCore
 import JuggleHooks
+import JuggleSound
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let model = AppModel()
@@ -10,13 +11,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var clockPanel: FloatingPanel!
     private(set) var capturePanel: FloatingPanel?
     private(set) var returnPanel: FloatingPanel?
-    private var hotKey: HotKey!
+    private(set) var settingsWindow: NSWindow?
+    private(set) var hotKey: HotKey!
     private var bag = Set<AnyCancellable>()
     private var clickMonitor: Any?
     private var foldTimer: Timer?
     private var toastTimer: Timer?
 
-    /// 自动弹出的小窗，这么久没人理就收回去
+    /// 自动弹出的小窗，这么久没点它就收回去
     private let foldAfter: TimeInterval = 20
     private var ringStep = -1
 
@@ -38,13 +40,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clockPanel = FloatingPanel(ClockPanelView(
             model: model,
             openCapture: { [weak self] in self?.hideClock(); self?.openCapture() },
+            openSettings: { [weak self] in self?.openSettings() },
             close: { [weak self] in self?.hideClock() }
         ))
         clockPanel.becomesKeyOnlyIfNeeded = true
         clockPanel.onCancel = { [weak self] in self?.hideClock() }
 
         hotKey = HotKey { [weak self] in self?.hotKeyPressed() }
-        applyHotKey(UserDefaults.standard.string(forKey: "hotKey"))
+        hotKey.$current.combineLatest(hotKey.$problem).sink { [weak self] now, problem in
+            self?.model.hotKeyLabel = now.label + (problem?.hasPrefix(now.label) == true ? "（被占用）" : "")
+        }.store(in: &bag)
 
         model.onEvent = { [weak self] in self?.handle($0) }
         model.objectWillChange.receive(on: RunLoop.main).sink { [weak self] in self?.refreshBar() }.store(in: &bag)
@@ -121,8 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, self.clockPanel.isVisible else { return }
             let hovering = self.clockPanel.frame.contains(NSEvent.mouseLocation)
             if self.clockPanel.isKeyWindow || hovering { self.scheduleFold(); return }
-            // 人不在就一直留着，等他回来
-            if self.model.state.phase == .overtime || self.model.state.phase == .ready { self.hideClock() }
+            if [.overtime, .resting].contains(self.model.state.phase) || self.model.state.phase == .ready { self.hideClock() }
         }
     }
 
@@ -188,76 +192,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         returnPanel = nil
     }
 
-    private func applyHotKey(_ id: String?) {
-        let choice = HotKeyChoice.all.first { $0.id == id } ?? HotKeyChoice.all[0]
-        let ok = hotKey.register(choice)
-        model.hotKeyLabel = ok ? choice.label : "\(choice.label)（被占用）"
-    }
-
     // MARK: 时间到
 
     private func handle(_ event: EngineEvent) {
-        switch event {
-        case .clockEnded, .stillGoing:
-            chime("Glass")
-            // 正在打字记东西时不盖上去
-            if capturePanel == nil { showClock(auto: true) }
-        case .restEnded:
-            chime("Tink")
-            if capturePanel == nil { showClock(auto: true) }
-        case .leftDesk:
-            if capturePanel == nil { showClock(auto: true) }
-        }
-    }
-
-    private func chime(_ name: String) {
-        let sound = NSSound(named: name)
-        sound?.volume = 0.5
-        sound?.play()
+        Chime.play(event == .restEnded ? .restEnd : .focusEnd)
+        // 正在打字记东西时不盖上去
+        if capturePanel == nil { showClock(auto: true) }
     }
 
     // MARK: 右键菜单
 
     private func showMenu() {
         hideClock()
-        let menu = NSMenu()
-        menu.addItem(header("每轮时长（下一轮生效）"))
-        for (title, work, rest) in [("25 分钟，休息 5 分钟", 25.0, 5.0), ("50 分钟，休息 10 分钟", 50, 10), ("试用：1 分钟，休息 15 秒", 1, 0.25)] {
-            let i = item(title, #selector(pickLength(_:)))
-            i.representedObject = [work, rest]
-            i.state = model.state.workMinutes == work ? .on : .off
-            menu.addItem(i)
-        }
-        menu.addItem(.separator())
-        menu.addItem(header("快捷键：新建任务、完成并返回"))
-        for c in HotKeyChoice.all {
-            let i = item(c.label, #selector(pickHotKey(_:)))
-            i.representedObject = c.id
-            i.state = model.hotKeyLabel.hasPrefix(c.label) ? .on : .off
-            menu.addItem(i)
-        }
-        menu.addItem(.separator())
-        menu.addItem(header("接入 Agent（再点一次移除）"))
-        for t in AgentTarget.all where t.exists {
-            let i = item(t.title, #selector(toggleAgent(_:)))
-            i.representedObject = t.id
-            i.state = t.isInstalled ? .on : .off
-            menu.addItem(i)
-        }
-        menu.addItem(.separator())
-        menu.addItem(item("退出 Juggle", #selector(quit)))
+        let menu = makeMenu()
         menu.delegate = self
         statusItem.menu = menu
         statusItem.button?.performClick(nil)
     }
 
-    func menuDidClose(_ menu: NSMenu) { statusItem.menu = nil }
-
-    private func header(_ title: String) -> NSMenuItem {
-        let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        i.isEnabled = false
-        return i
+    func makeMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(item("设置…", #selector(openSettings)))
+        menu.addItem(.separator())
+        menu.addItem(item("退出 Juggle", #selector(quit)))
+        return menu
     }
+
+    func menuDidClose(_ menu: NSMenu) { statusItem.menu = nil }
 
     private func item(_ title: String, _ action: Selector) -> NSMenuItem {
         let i = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -265,49 +226,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return i
     }
 
-    @objc private func pickLength(_ sender: NSMenuItem) {
-        guard let v = sender.representedObject as? [Double] else { return }
-        model.act { $0.setLengths(work: v[0], rest: v[1]) }
-    }
+    // MARK: 设置窗口
 
-    @objc private func pickHotKey(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        UserDefaults.standard.set(id, forKey: "hotKey")
-        applyHotKey(id)
-    }
-
-    @objc private func toggleAgent(_ sender: NSMenuItem) {
-        guard let t = AgentTarget.all.first(where: { $0.id == sender.representedObject as? String }) else { return }
-        let alert = NSAlert()
-        do {
-            if t.isInstalled {
-                try t.uninstall()
-                alert.messageText = "已从 \(t.title) 移除"
-                alert.informativeText = "只去掉了 Juggle 加的两条 hook，其他内容没动。"
-            } else {
-                try t.install()
-                alert.messageText = "已接入 \(t.title)"
-                alert.informativeText = t.needsTrust
-                    ? "还差一步：在 \(t.title) 里输入 /hooks，信任新加的两条 hook，之后才会生效。"
-                    : "新开的对话会自动显示在 Juggle 里。原来的配置已备份。"
-            }
-        } catch {
-            alert.messageText = "没有成功，\(t.title) 的配置没有改动"
-            alert.informativeText = error.localizedDescription
+    @objc func openSettings() {
+        hideClock()
+        if settingsWindow?.isVisible != true { // 每次重新打开都读一遍最新状态
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model, hotKey: hotKey)))
+            w.title = "Juggle 设置"
+            w.styleMask = [.titled, .closable]
+            w.isReleasedWhenClosed = false
+            w.center()
+            settingsWindow = w
         }
+        #if SELFTEST
+        settingsWindow?.orderFrontRegardless() // 不抢正在用电脑的人的键盘
+        #else
         NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        settingsWindow?.makeKeyAndOrderFront(nil)
+        #endif
     }
 
     @objc private func quit() { NSApp.terminate(nil) }
 
-    /// 没有主菜单时，输入框里 ⌘C/⌘V/⌘A/⌘Z 不起作用
+    /// 没有主菜单时，⌘C/⌘V/⌘A/⌘Z/⌘W 不起作用
     private func installEditMenu() {
         let edit = NSMenu(title: "编辑")
         edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
         edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         let main = NSMenu()
         let holder = NSMenuItem()
