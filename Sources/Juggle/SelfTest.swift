@@ -11,10 +11,21 @@ enum SelfTest {
 
     nonisolated static func start(_ d: AppDelegate) {
         setbuf(stdout, nil)
+        let began = Date()
         Task { @MainActor in
             await pause(1.2)
-            await run(d)
+            // 两段互不依赖，各用各的数据，可以同时跑
+            if ProcessInfo.processInfo.environment["JG_PART"] == "agents" {
+                await feedback(d) { d.statusItem.button!.title.trimmed }
+            } else {
+                await run(d)
+            }
             print("\n通过 \(passed)，失败 \(failed)")
+            // 真人敲的键、点的鼠标会混进来，这时的失败说明不了问题，要重跑
+            let touched = [CGEventType.keyDown, .leftMouseDown].contains {
+                CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) < Date().timeIntervalSince(began)
+            }
+            if failed > 0 && touched { print("自检期间有人在用键盘或鼠标，这次不算数，请重跑"); exit(2) }
             exit(failed == 0 ? 0 : 1)
         }
     }
@@ -30,14 +41,25 @@ enum SelfTest {
         let m = d.model
         func names() -> [String] { m.engine.sortedItems.map(\.name) }
         let bar = { d.statusItem.button!.title.trimmed }
+        /// 菜单栏是“分:秒  内容”：分钟在范围内，内容逐字一致
+        func barIs(_ minutes: ClosedRange<Int>, _ rest: String) -> Bool {
+            guard let r = bar().range(of: #"^\d\d:[0-5]\d  "#, options: .regularExpression), let m = Int(bar().prefix(2)) else { return false }
+            return minutes.contains(m) && bar()[r.upperBound...] == rest
+        }
 
         print("从存盘恢复一个走到一半的钟")
-        check("菜单栏写着剩余时间和当前专注", bar() == "17  kb-unanswered", bar())
+        check("菜单栏写着剩余时间和当前专注", barIs(16...16, "kb-unanswered"), bar())
         check("快捷键注册成功", !m.hotKeyLabel.contains("占用"), m.hotKeyLabel)
         check("进行时启动不弹窗", !d.clockPanel.isVisible)
         shot(d.statusItem.button!.window!, "01-bar")
 
-        print("快捷键：临时任务")
+        // 不点、不开小窗，直接看菜单栏上的字和它在屏幕上的样子有没有自己变
+        var seen: [String] = []
+        for _ in 0..<4 { seen.append(bar()); await pause(1.05) }
+        check("放着不动，时间也一秒一秒走", Set(seen).count == 4 && seen == seen.sorted(by: >), "\(seen)")
+        shot(d.statusItem.button!.window!, "01-bar-later")
+
+        print("快捷键：插入任务")
         NSApp.deactivate(); await pause(0.4)
         let front = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?" }
         let before = front(), activeBefore = NSApp.isActive
@@ -52,11 +74,11 @@ enum SelfTest {
         key(kVK_Return, "\r", cap); await pause(0.3)
         check("回车后窗口关闭", d.capturePanel == nil)
         check("关窗后键盘还给原来的应用", front() == before && NSApp.isActive == activeBefore && NSApp.keyWindow == nil, "\(front()) \(NSApp.isActive)")
-        check("菜单栏写着临时任务和要回的当前专注", bar() == "17  整理设计给同事 ↩ kb-unanswered", bar())
+        check("菜单栏写着插入任务和要回的当前专注", barIs(16...16, "整理设计给同事 ↩ kb-unanswered"), bar())
         check("留的话记在当前专注上", m.engine.main?.note == "倾向方案 A，还差确认数据量", m.engine.main?.note ?? "nil")
         shot(d.statusItem.button!.window!, "03-bar-insert")
 
-        print("临时任务期间：菜单栏小窗")
+        print("插入任务期间：菜单栏小窗")
         d.toggleClock(); await pause(0.35)
         check("打开小窗时，光标不自动进输入框", !(d.clockPanel.firstResponder is NSTextView), "\(String(describing: d.clockPanel.firstResponder))")
         key(kVK_ANSI_X, "x", d.clockPanel); await pause(0.1)
@@ -68,11 +90,11 @@ enum SelfTest {
 
         print("快捷键：返回")
         pressHotKey(); await pause(0.4)
-        check("一按就返回当前专注", m.state.insertion == nil && bar() == "17  kb-unanswered", bar())
+        check("一按就返回当前专注", m.state.insertion == nil && barIs(16...16, "kb-unanswered"), bar())
         check("出现“做到”提示，且不抢键盘", d.returnPanel?.isVisible == true && d.returnPanel?.isKeyWindow == false)
         if let r = d.returnPanel { shot(r, "05-return") }
 
-        print("快捷键：稍后处理")
+        print("快捷键：稍后做")
         pressHotKey(); await pause(0.35)
         if let c = d.capturePanel {
             type("订机票", c); await pause(0.1)
@@ -87,7 +109,7 @@ enum SelfTest {
         print("时间到")
         fastForward(m, 17 * 60 + 1); await pause(0.5)
         check("小窗自己落下来，但不抢键盘", d.clockPanel.isVisible && !d.clockPanel.isKeyWindow)
-        check("菜单栏变成时间到", bar().hasPrefix("时间到") || bar() == "选下一件", bar())
+        check("菜单栏变成时间到", bar().hasPrefix("时间到") || bar() == "选择任务", bar())
         check("metrics 4 轮没看，排最前", names().first == "metrics" && m.engine.unseen(m.engine.sortedItems[0]) == 4, "\(names())")
         shot(d.clockPanel, "06-ended")
 
@@ -102,14 +124,14 @@ enum SelfTest {
         shot(d.clockPanel, "07-chosen")
         await clickFooter(x: 338, d.clockPanel)
         check("开始休息，小窗收起", m.state.phase == .resting && !d.clockPanel.isVisible, "\(m.state.phase)")
-        check("菜单栏显示休息", bar() == "休息 5", bar())
+        check("菜单栏显示休息", ["休息 05:00", "休息 04:59"].contains(bar()), bar())
 
         print("休息完")
         fastForward(m, 301); await pause(0.5)
         check("小窗落下，等人按开始", d.clockPanel.isVisible && m.state.phase == .ready && bar() == "开始 metrics", bar())
         shot(d.clockPanel, "08-ready")
         await clickFooter(x: 338, d.clockPanel)
-        check("按一下就开始，当前专注 metrics", m.state.phase == .running && bar() == "25  metrics", bar())
+        check("按一下就开始，当前专注 metrics", m.state.phase == .running && barIs(24...25, "metrics"), bar())
 
         print("进行时换当前专注、加一件、结束一件")
         d.toggleClock(); await pause(0.4)
@@ -127,9 +149,19 @@ enum SelfTest {
         await click(at: CGPoint(x: 365, y: fields(d.clockPanel).last!.midY + 34), d.clockPanel)
         check("结束后能撤销", names().contains("登录页"), "\(names())")
         await clickFooter(x: 262, d.clockPanel)
-        check("提前结束，回到选下一件", m.state.phase == .between && bar() == "选下一件", bar())
+        check("提前结束，回到选下一件", m.state.phase == .between && bar() == "选择任务", bar())
         key(kVK_Escape, "\u{1b}", d.clockPanel); await pause(0.2)
         check("Esc 收起小窗", !d.clockPanel.isVisible)
+
+        print("没在专注时按快捷键")
+        pressHotKey(); await pause(0.35)
+        if let c = d.capturePanel {
+            type("写周报", c); await pause(0.15)
+            shot(c, "10-capture-idle")
+            key(kVK_Return, "\r", c); await pause(0.3)
+        }
+        check("回车就加入进行中，并开始专注它", m.state.phase == .running && names().contains("写周报") && barIs(24...25, "写周报"), bar())
+        m.act { e in e.endEarly(now: Date()); e.removeItem(e.state.items.first { $0.name == "写周报" }!.id); e.forgetRemoved() }
 
         print("Agent 接入（走真实命令）")
         let kb = m.state.items.first { $0.name == "kb-unanswered" }!
@@ -137,10 +169,10 @@ enum SelfTest {
         await knock("UserPromptSubmit", "k1", "/w/kb-unanswered")
         await knock("Stop", "k1", "/w/kb-unanswered", "查完了。\n\n**两个方案**写好了，等你选")
         await knock("UserPromptSubmit", "m1", "/w/feature-1204-metrics")
-        check("当前专注在等你，去 metrics 说一句：还是当前专注", bar() == "25  kb-unanswered", bar())
+        check("当前专注在等你，去 metrics 说一句：还是当前专注", barIs(24...25, "kb-unanswered"), bar())
         let quiet = !d.clockPanel.isVisible && d.returnPanel == nil && d.capturePanel == nil
         await knock("UserPromptSubmit", "m1", "/w/feature-1204-metrics")
-        check("再说一句：换过去，后面挂着要返回的那件", bar() == "25  metrics ↩ kb-unanswered", bar())
+        check("再说一句：换过去，后面挂着要返回的那件", barIs(24...25, "metrics ↩ kb-unanswered"), bar())
         check("全程不弹窗", quiet && !d.clockPanel.isVisible)
         shot(d.statusItem.button!.window!, "11-bar-tail")
         await knock("UserPromptSubmit", "s1", "/w/sop-board")
@@ -153,11 +185,50 @@ enum SelfTest {
         shot(d.clockPanel, "13-claimed")
         d.toggleClock()
         await knock("UserPromptSubmit", "k1", "/w/kb-unanswered")
-        check("回到 kb 说话，返回标记消失", bar() == "25  kb-unanswered", bar())
+        check("回到 kb 说话，返回标记消失", barIs(24...25, "kb-unanswered"), bar())
+    }
+
+    /// 试用反馈里的几条，按当时的步骤走一遍
+    static func feedback(_ d: AppDelegate, _ bar: () -> String) async {
+        let m = d.model
+        print("没在专注时，新开一个对话")
+        let kb = m.state.items.first { $0.name == "kb-unanswered" }!
+        m.act { $0.claim(dir: "/w/kb-unanswered", to: kb.id); $0.endEarly(now: Date()) }
+        check("先回到没在计时", m.state.phase == .between)
+        let log = URL(fileURLWithPath: ProcessInfo.processInfo.environment["JUGGLE_HOME"]!).appendingPathComponent("t1.jsonl")
+        try! Data(#"{"type":"user"}"#.utf8).write(to: log)
+        await knock("UserPromptSubmit", "t1", "/w/postcard", log: log.path)
+        check("没归属的地方：只列出来，不新建也不计时", m.state.phase == .between && m.engine.unclaimed(Date()).first?.dir == "/w/postcard")
+        d.showClock(auto: true); await pause(0.4) // 不拿键盘，免得和另一段抢
+        shot(d.clockPanel, "14-stray-no-title")
+        await clickStray(d.clockPanel)
+        check("点“加入进行中”，马上开始专注它，暂用目录名", m.state.phase == .running && bar().hasSuffix("  postcard"), bar())
+        await knock("Stop", "t1", "/w/postcard", "好了", log: log.path)
+        try! Data((#"{"type":"user"}"# + "\n" + #"{"type":"ai-title","aiTitle":"postcard 首页改成两栏的方案与风险评估","sessionId":"t1"}"# + "\n").utf8).write(to: log)
+        await pause(6)
+        check("Agent 起好标题后，任务名自己换上，10 字以内", bar().hasSuffix("  postcard 首页改成两栏"), bar())
+        shot(d.clockPanel, "15-titled")
+
+        print("结束它")
+        let id = m.engine.main!.id
+        m.act { $0.removeItem(id) }; await pause(0.4)
+        check("不再回到“还没归到任务的对话”", !m.engine.unclaimed(Date()).contains { $0.dir == "/w/postcard" })
+        d.hideClock(); await pause(0.2); d.showClock(auto: true); await pause(0.4)
+        shot(d.clockPanel, "16-today")
+        await clickToday(d.clockPanel)
+        shot(d.clockPanel, "17-done-list")
+        await clickReopen(d.clockPanel)
+        check("从今天已完成里放回进行中", m.engine.item(id) != nil && m.engine.doneToday(Date()).isEmpty)
+        m.act { $0.endEarly(now: Date()) }
+        d.hideClock()
+
+        print("没点开始，直接去 Agent 里说话")
+        await knock("UserPromptSubmit", "k1", "/w/kb-unanswered")
+        check("自动开始专注那件", m.state.phase == .running && bar().hasSuffix("  kb-unanswered") && !d.clockPanel.isVisible, bar())
     }
 
     /// 像 Agent 那样执行 hook 命令
-    static func knock(_ event: String, _ session: String, _ dir: String, _ reply: String? = nil) async {
+    static func knock(_ event: String, _ session: String, _ dir: String, _ reply: String? = nil, log: String? = nil) async {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["JG_TOOL"]!)
         p.arguments = ["hook", "claude"]
@@ -165,6 +236,7 @@ enum SelfTest {
         p.standardInput = pipe
         var body: [String: Any] = ["hook_event_name": event, "session_id": session, "cwd": dir, "prompt": "继续"]
         body["last_assistant_message"] = reply
+        body["transcript_path"] = log
         try! p.run()
         pipe.fileHandleForWriting.write(try! JSONSerialization.data(withJSONObject: body))
         try! pipe.fileHandleForWriting.close()
@@ -227,6 +299,11 @@ enum SelfTest {
         await click(at: CGPoint(x: x, y: add.midY + 36 * CGFloat(count - row)), w)
     }
     static let glanceX: CGFloat = 305, mainX: CGFloat = 363
+
+    // 从窗口底边往上：底部按钮 52，“今天”41（展开后每件加 32），再往上是“还没归到任务的对话”
+    static func clickToday(_ w: NSWindow) async { await click(at: CGPoint(x: 350, y: 72), w) }
+    static func clickReopen(_ w: NSWindow) async { await click(at: CGPoint(x: 345, y: 74), w) }
+    static func clickStray(_ w: NSWindow) async { await click(at: CGPoint(x: 295, y: 118), w) }
 
     static func clickFooter(x: CGFloat, _ w: NSWindow) async { await click(at: CGPoint(x: x, y: 25), w) }
 

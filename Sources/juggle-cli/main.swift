@@ -3,8 +3,8 @@ import JuggleHooks
 
 let usage = """
 Juggle 的接入命令。任何工具在这两个时刻调用它，就能接进来：
-  juggle said    --dir 目录 --session 对话编号 [--agent 名字]
-  juggle stopped --dir 目录 --session 对话编号 [--agent 名字] [--text 最后一句]
+  juggle said    --dir 目录 --session 对话编号 [--agent 名字] [--title 对话标题]
+  juggle stopped --dir 目录 --session 对话编号 [--agent 名字] [--title 对话标题] [--text 最后一句]
 
 给支持 hook 的 Agent 用（从标准输入读 JSON）：
   juggle hook <agent>
@@ -12,7 +12,7 @@ Juggle 的接入命令。任何工具在这两个时刻调用它，就能接进�
 管理：
   juggle install|uninstall claude|codex
   juggle status
-  juggle lineage [进程号]   看看是谁叫的
+  juggle lineage [进程号]   查看是谁调用的
 """
 
 func fail(_ message: String) -> Never {
@@ -39,7 +39,7 @@ case "said", "stopped":
     if Lineage().isDelegated { exit(0) }
     do {
         try Inbox.drop(Knock(kind: args[0] == "said" ? .said : .stopped, session: session, agent: option("agent") ?? "agent",
-                             dir: URL(fileURLWithPath: dir).standardizedFileURL.path, text: Knock.lastLine(option("text") ?? "")))
+                             dir: URL(fileURLWithPath: dir).standardizedFileURL.path, text: Knock.lastLine(option("text") ?? ""), title: option("title")))
     } catch { fail(error.localizedDescription) }
 case "install", "uninstall":
     guard args.count > 1, let t = AgentTarget.all.first(where: { $0.id == args[1] }) else { fail(usage) }
@@ -49,7 +49,7 @@ case "install", "uninstall":
         if t.isInstalled && t.needsTrust { print("还差一步：在 \(t.title) 里输入 /hooks，信任这两条新 hook。") }
     } catch { fail(error.localizedDescription) }
 case "status":
-    for t in AgentTarget.all { print("\(t.title)：\(t.isInstalled ? "已接入" : t.exists ? "未接入" : "没装")") }
+    for t in AgentTarget.all { print("\(t.title)：\(t.isInstalled ? "已接入" : t.exists ? "未接入" : "未安装")") }
 case "lineage":
     print((args.count > 1 ? Int32(args[1]).map { Lineage(from: $0) } : nil)?.describe ?? Lineage().describe)
 default:

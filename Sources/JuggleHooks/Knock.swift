@@ -1,6 +1,6 @@
 import Foundation
 
-/// Agent 接入时投进收件箱的一条。不含你说的话，只含它停下时最后一句。
+/// Agent 接入时投进收件箱的一条。不含你说的话，只含它停下时最后一句和对话标题。
 public struct Knock: Codable, Equatable {
     public enum Kind: String, Codable { case said, stopped, resumed }
     public var kind: Kind
@@ -9,9 +9,14 @@ public struct Knock: Codable, Equatable {
     public var dir: String
     public var text: String
     public var at: Date
+    public var title: String?
+    /// 对话记录文件，用来读标题
+    public var transcript: String?
 
-    public init(kind: Kind, session: String, agent: String, dir: String, text: String = "", at: Date = Date()) {
+    public init(kind: Kind, session: String, agent: String, dir: String, text: String = "", at: Date = Date(),
+                title: String? = nil, transcript: String? = nil) {
         self.kind = kind; self.session = session; self.agent = agent; self.dir = dir; self.text = text; self.at = at
+        self.title = title; self.transcript = transcript
     }
 
     /// 各家 hook 的事件名对应到两件事
@@ -38,7 +43,7 @@ public struct Knock: Codable, Equatable {
            Self.machineMade.contains(where: prompt.hasPrefix) { kind = .resumed }
         let reply = d["last_assistant_message"] as? String ?? d["prompt_response"] as? String ?? ""
         self.init(kind: kind, session: session, agent: agent, dir: dir,
-                  text: kind == .stopped ? Self.lastLine(reply) : "", at: now)
+                  text: kind == .stopped ? Self.lastLine(reply) : "", at: now, transcript: d["transcript_path"] as? String)
     }
 
     /// 停下时往往把要你做的事放在最后一句

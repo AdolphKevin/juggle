@@ -65,6 +65,9 @@ IN='{"hook_event_name":"UserPromptSubmit","session_id":"d","cwd":"/w/a","delegat
 IN='{"hook_event_name":"AfterAgent","session_id":"g","cwd":"/w/a","prompt_response":"好了"}' detached $T/bin/daemon -- $Z hook gemini; ok "Gemini 的事件名也认" "$(got)" "stopped/gemini/g//w/a/好了"
 IN='乱七八糟' detached $T/bin/claude -- $Z hook claude; ok "读不懂的内容，不出声也不报错" "$(got)" ""
 detached $Z said --dir /w/x --session q --agent my-tool; ok "任何工具都能直接接入" "$(got)" "said/my-tool/q//w/x/"
+detached $Z said --dir /w/x --session q --agent my-tool --title 查账单 >/dev/null; ok "可以顺带报上对话标题" "$(grep -o '"title":"[^"]*"' $JUGGLE_HOME/inbox/*.json)" '"title":"查账单"'; got >/dev/null
+IN='{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/w/kb","prompt":"一句私密的话","transcript_path":"/t/s1.jsonl"}' detached $T/bin/claude -- $Z hook claude
+ok "带上对话记录的位置，但不带你说的话" "$(cat $JUGGLE_HOME/inbox/*.json | python3 -c 'import json,sys; s=sys.stdin.read(); print(json.loads(s)["transcript"], "私密" in s)')" "/t/s1.jsonl False"; got >/dev/null
 OUT=$(IN=$SAID detached $T/bin/claude -- $Z hook claude); got >/dev/null; ok "hook 不往 Agent 里输出任何字" "$OUT" ""
 
 echo "安装与移除（临时配置）"

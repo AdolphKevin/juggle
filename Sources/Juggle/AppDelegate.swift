@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 自动弹出的小窗，这么久没人理就收回去
     private let foldAfter: TimeInterval = 20
+    private var ringStep = -1
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -70,7 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let b = statusItem.button else { return }
         let title = " " + model.barTitle
         if b.title != title { b.title = title }
-        b.image = ringImage(model.progress)
+        let step = Int((model.progress * 120).rounded(.up)) // 圆环细到看不出差别时不重画
+        if step != ringStep { ringStep = step; b.image = ringImage(Double(step) / 120) }
     }
 
     private func ringImage(_ progress: Double) -> NSImage {
@@ -219,15 +221,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func showMenu() {
         hideClock()
         let menu = NSMenu()
-        menu.addItem(header("一轮多长（下一轮生效）"))
-        for (title, work, rest) in [("25 分钟，休息 5 分钟", 25.0, 5.0), ("50 分钟，休息 10 分钟", 50, 10), ("试走一遍：1 分钟，休息 15 秒", 1, 0.25)] {
+        menu.addItem(header("每轮时长（下一轮生效）"))
+        for (title, work, rest) in [("25 分钟，休息 5 分钟", 25.0, 5.0), ("50 分钟，休息 10 分钟", 50, 10), ("试用：1 分钟，休息 15 秒", 1, 0.25)] {
             let i = item(title, #selector(pickLength(_:)))
             i.representedObject = [work, rest]
             i.state = model.state.workMinutes == work ? .on : .off
             menu.addItem(i)
         }
         menu.addItem(.separator())
-        menu.addItem(header("临时任务 / 返回的快捷键"))
+        menu.addItem(header("快捷键：新建任务、完成并返回"))
         for c in HotKeyChoice.all {
             let i = item(c.label, #selector(pickHotKey(_:)))
             i.representedObject = c.id
@@ -235,7 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(i)
         }
         menu.addItem(.separator())
-        menu.addItem(header("让 Agent 自动记录（再点一次移除）"))
+        menu.addItem(header("接入 Agent（再点一次移除）"))
         for t in AgentTarget.all where t.exists {
             let i = item(t.title, #selector(toggleAgent(_:)))
             i.representedObject = t.id
@@ -287,10 +289,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 alert.messageText = "已接入 \(t.title)"
                 alert.informativeText = t.needsTrust
                     ? "还差一步：在 \(t.title) 里输入 /hooks，信任新加的两条 hook，之后才会生效。"
-                    : "新开的对话会自动记录。改动前的配置已在原处备份。"
+                    : "新开的对话会自动显示在 Juggle 里。原来的配置已备份。"
             }
         } catch {
-            alert.messageText = "没有改动 \(t.title) 的配置"
+            alert.messageText = "没有成功，\(t.title) 的配置没有改动"
             alert.informativeText = error.localizedDescription
         }
         NSApp.activate(ignoringOtherApps: true)

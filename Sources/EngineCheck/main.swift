@@ -40,20 +40,31 @@ scene("一轮走完") {
     check("按一下就开始，当前专注是 metrics", e.state.phase == .running && e.main?.name == "metrics")
 }
 
-scene("临时任务") {
+scene("插入任务") {
     let (e, _, kb, _) = fresh()
     e.chooseMain(kb); e.startClock(now: t0); e.setNote(kb, "还差确认数据量")
     let end = e.state.end
-    check("临时任务后当前专注不变、计时不停", e.insertNow("整理设计") && e.state.insertion == "整理设计" && e.state.mainID == kb && e.state.end == end)
-    check("只能插一层，再来的进稍后处理", !e.insertNow("订机票") && e.state.insertion == "整理设计" && e.state.later.map(\.name) == ["订机票"])
-    e.returnToMain()
+    check("插入任务后当前专注不变、计时不停", e.doNow("整理设计") && e.state.insertion == "整理设计" && e.state.mainID == kb && e.state.end == end)
+    check("只能插一层，再来的进稍后做", !e.doNow("订机票") && e.state.insertion == "整理设计" && e.state.later.map(\.name) == ["订机票"])
+    e.returnToMain(at: at(3))
     check("返回当前专注，那句话还在", e.state.insertion == nil && e.main?.note == "还差确认数据量")
+    check("完成的插入任务，算进今天已完成", e.doneToday(at(4)).map(\.item.name) == ["整理设计"])
     e.undoReturn()
-    check("按错了能回到临时任务", e.state.insertion == "整理设计")
+    check("按错了能回到插入任务，已完成里也撤掉", e.state.insertion == "整理设计" && e.doneToday(at(4)).isEmpty)
     _ = tick(e, 25); e.rest(now: at(25))
-    check("时间到还没做完的临时任务进稍后处理，不丢", e.state.insertion == nil && e.state.later.map(\.name) == ["订机票", "整理设计"])
-    e.insertNow("新事")
-    check("没在计时时，只记到稍后处理", e.state.insertion == nil && e.state.later.count == 3)
+    check("时间到还没做完的插入任务进稍后做，不丢", e.state.insertion == nil && e.state.later.map(\.name) == ["订机票", "整理设计"])
+}
+
+scene("没在专注时新建任务") {
+    let (e, _, kb, _) = fresh()
+    check("现在做：加入进行中，马上开始一轮", e.doNow("写周报", at: at(0)) && e.main?.name == "写周报" && e.state.items.count == 4
+        && e.state.phase == .running && e.state.end == at(25) && e.state.insertion == nil && e.state.later.isEmpty)
+    e.endEarly(now: at(5)); e.doNow("kb-unanswered", at: at(6))
+    check("写的是已有的任务，就开始它，不重复新建", e.main?.id == kb && e.state.items.count == 4)
+    _ = tick(e, 31); e.rest(now: at(32)); e.doNow("回电话", at: at(33))
+    check("休息时选现在做，结束休息开始一轮", e.state.phase == .running && e.main?.name == "回电话" && e.state.end == at(58))
+    e.endEarly(now: at(34)); e.doNow("  ", at: at(35)); e.addLater("订机票")
+    check("空白不会开始；稍后做只记下", e.state.phase == .between && e.state.later.map(\.name) == ["订机票"] && e.state.items.count == 5)
 }
 
 scene("进行时换当前专注") {
@@ -113,13 +124,17 @@ scene("结束一件事") {
     check("选好的下一轮专注被拿走，回到选当前专注", e.state.phase == .between && e.next == nil)
 }
 
-scene("稍后处理与存取") {
+scene("稍后做与存取") {
     let (e, _, kb, _) = fresh()
     e.addLater("订机票"); e.addLater("  ")
     check("空白不会记进去", e.state.later.count == 1)
     e.promoteLater(e.state.later[0].id)
-    check("能挪到进行中", e.state.later.isEmpty && e.state.items.last?.name == "订机票")
-    e.chooseMain(kb); e.startClock(now: t0); e.insertNow("整理设计")
+    check("能挪到进行中，不算完成", e.state.later.isEmpty && e.state.items.last?.name == "订机票" && e.state.done.isEmpty)
+    e.addLater("回邮件"); e.completeLater(e.state.later[0].id, at: at(0))
+    check("稍后做里点完成，算进今天已完成", e.state.later.isEmpty && e.doneToday(at(1)).map(\.item.name) == ["回邮件"])
+    e.reopen(e.state.done[0].id)
+    check("也能放回进行中", e.state.items.last?.name == "回邮件" && e.state.done.isEmpty)
+    e.chooseMain(kb); e.startClock(now: t0); e.doNow("整理设计")
     let back = try! JSONDecoder().decode(State.self, from: JSONEncoder().encode(e.state))
     check("存盘再读回来完全一致", back == e.state)
 }
@@ -160,9 +175,9 @@ scene("Agent：没有 Agent 的当前专注、⌥S、补录") {
     check("开始前的动静不改当前专注", e.main?.id == kb && e.state.glancedID == nil)
     e.agentSaid(session: "f", agent: "codex", dir: "/w/f", at: at(1)); e.agentSaid(session: "f", agent: "codex", dir: "/w/f", at: at(2))
     check("从手写的事离开，也挂返回", e.main?.id == flow && e.tail?.id == kb)
-    e.chooseMain(kb); e.insertNow("整理设计")
+    e.chooseMain(kb); e.doNow("整理设计")
     e.agentSaid(session: "f", agent: "codex", dir: "/w/f", at: at(3)); e.agentSaid(session: "f", agent: "codex", dir: "/w/f", at: at(4))
-    check("⌥S 临时任务期间，Agent 动静不改当前专注也不丢临时任务", e.main?.id == kb && e.state.insertion == "整理设计")
+    check("⌥S 插入任务期间，Agent 动静不改当前专注也不丢插入任务", e.main?.id == kb && e.state.insertion == "整理设计")
 }
 
 scene("Agent：归到哪件事") {
@@ -184,19 +199,109 @@ scene("Agent：归到哪件事") {
     check("短词不乱认", { let f = Engine(); f.addItem("AI 销售"); f.agentSaid(session: "a", agent: "c", dir: "/w/ai-x", at: at(1)); return f.unclaimed(at(1)).count == 1 }())
 }
 
-scene("Agent：没在计时") {
+scene("Agent：没在计时就开口") {
     let (e, flow, kb, _) = fresh()
     e.claim(dir: "/w/f", to: flow); e.claim(dir: "/w/kb", to: kb)
-    e.agentSaid(session: "f", agent: "c", dir: "/w/f", at: at(1)); e.agentSaid(session: "k", agent: "c", dir: "/w/kb", at: at(2))
-    check("顺手选成下一轮专注，跟着最近聊的走，但不自动开始", e.next?.id == kb && e.state.phase == .between)
-    e.chooseMain(flow); e.agentSaid(session: "k", agent: "c", dir: "/w/kb", at: at(3))
-    check("你自己选过，就不再改", e.next?.id == flow)
+    e.agentSaid(session: "f", agent: "c", dir: "/w/f", at: at(0), live: false)
+    check("补录的旧消息不会开始计时，只选成下一轮", e.state.phase == .between && e.next?.id == flow)
+    e.agentSaid(session: "k", agent: "c", dir: "/w/kb", at: at(1))
+    check("说一句话就自动开始专注它", e.state.phase == .running && e.main?.id == kb && e.state.end == at(26))
+    _ = tick(e, 26); e.rest(now: at(27)); e.agentSaid(session: "f", agent: "c", dir: "/w/f", at: at(28))
+    check("休息中说话，不打断休息，选成下一轮", e.state.phase == .resting && e.next?.id == flow)
+    _ = tick(e, 32); e.agentSaid(session: "k", agent: "c", dir: "/w/kb", at: at(33))
+    check("休息完再说话，自动开始", e.state.phase == .running && e.main?.id == kb)
+    e.endEarly(now: at(34)); e.agentSaid(session: "n", agent: "c", dir: "/w/new", at: at(35))
+    check("没归属的地方说话，不替你新建任务，也不计时", e.state.phase == .between && e.state.items.count == 3)
+    let id = e.promote(dir: "/w/new"); e.attendRecent(id, now: at(36))
+    check("一加入进行中，就开始专注它", e.state.phase == .running && e.main?.id == id)
+    let (g, _, _, m) = fresh(); g.agentSaid(session: "o", agent: "c", dir: "/w/old", at: at(0)); g.claim(dir: "/w/old", to: m); g.attendRecent(m, now: at(20))
+    check("20 分钟前聊的，归好也不会突然开始", g.state.phase == .between)
+    let (h, f2, k2, m2) = fresh(); h.claim(dir: "/w/kb", to: k2)
+    h.agentSaid(session: "o", agent: "c", dir: "/w/old", at: at(0)); h.agentSaid(session: "k", agent: "c", dir: "/w/kb", at: at(2))
+    h.claim(dir: "/w/old", to: m2); h.attendRecent(m2, now: at(3))
+    check("之后又去了别处，再归好也不会把当前专注抢走", h.main?.id == k2 && h.item(f2) != nil)
+}
+
+scene("任务名") {
+    let e = Engine()
+    e.agentSaid(session: "a", agent: "c", dir: "/w/postcard", at: at(1))
+    let id = e.promote(dir: "/w/postcard")!
+    check("标题还没出来，先用目录名", e.item(id)?.name == "postcard")
+    e.setTitle(session: "a", "postcard 首页改成两栏")
+    check("标题出来后自动换上", e.item(id)?.name == "postcard 首页改成两栏")
+    e.agentSaid(session: "b", agent: "c", dir: "/w/postcard", at: at(2)); e.setTitle(session: "b", "另一个话题")
+    check("同一件事的别的对话，不会改它的名字", e.item(id)?.name == "postcard 首页改成两栏")
+    e.rename(id, to: "改两栏"); e.setTitle(session: "a", "又变了")
+    check("自己改过名，就不再跟着变", e.item(id)?.name == "改两栏")
+    let titles = ["购物车页面结构设计", "首页横幅30秒轮播改版方案", "weather-agent 需求范围梳理方案", "接口改动测试与灰度环境的风险", "notebook install.sh 未安装依赖错误",
+                  "Discounted products 价格分组与展示", "Fix the flaky login redirect test on mobile Safari and update docs", "订单导出场景梳理"]
+    for t in titles { print("     \(t) → \(t.shortName)（\(t.shortName.wordCount) 字）") }
+    check("都在 10 字以内，也不为空", titles.allSatisfy { (1...10).contains($0.shortName.wordCount) && $0.shortName.count <= String.widthLimit })
+    check("本来就短的不动", titles[0].shortName == titles[0] && titles[7].shortName == titles[7])
+}
+
+scene("结束与今天") {
+    let e = Engine()
+    e.agentSaid(session: "a", agent: "c", dir: "/w/postcard", at: at(1))
+    let id = e.promote(dir: "/w/postcard")!; e.removeItem(id, at: at(5))
+    check("结束后不再回到“还没归到任务的对话”", e.unclaimed(at(6)).isEmpty)
+    check("能在今天已完成里看到", e.doneToday(at(6)).map(\.item.name) == ["postcard"])
+    e.setTitle(session: "a", "postcard 首页改成两栏")
+    check("结束后标题才出来，已完成里的名字也换上", e.doneToday(at(6)).map(\.item.name) == ["postcard 首页改成两栏"])
+    e.agentStopped(session: "a", agent: "c", dir: "/w/postcard", text: "", at: at(7))
+    check("AI 后来才停下，也不会冒出来", e.unclaimed(at(8)).isEmpty)
+    e.agentSaid(session: "a", agent: "c", dir: "/w/postcard", at: at(9))
+    check("结束后你又去说了话，才重新出现", e.unclaimed(at(10)).count == 1)
+    e.reopen(id)
+    check("可以放回进行中，目录还认得", e.item(id) != nil && e.doneToday(at(10)).isEmpty && e.unclaimed(at(10)).isEmpty)
+    e.removeItem(id, at: at(11)); e.undoRemove()
+    check("撤销后不留在已完成里", e.doneToday(at(12)).isEmpty && e.item(id) != nil)
+    e.removeItem(id, at: at(12))
+    check("第二天不再显示", e.doneToday(at(12 + 1440)).isEmpty)
+}
+
+scene("今天专注了多久") {
+    let (e, _, kb, metrics) = fresh()
+    func min(_ m: Double) -> Int { Int((e.focusToday(at(m)) / 60).rounded()) }
+    e.chooseMain(kb); e.startClock(now: t0)
+    check("进行中实时累计", min(10) == 10)
+    _ = tick(e, 25); e.chooseMain(metrics); e.rest(now: at(27))
+    check("到点后继续做的也算，休息不算", min(31) == 27)
+    _ = tick(e, 32); e.startClock(now: at(40)); e.endEarly(now: at(45))
+    check("提前结束，做了多久算多久", min(60) == 32)
+    e.chooseMain(kb); e.startClock(now: at(60)); _ = tick(e, 85); _ = tick(e, 95, idle: 200)
+    check("到点后走开的那几分钟不算", min(200) == 32 + 32)
+    let (g, _, k2, _) = fresh(); g.chooseMain(k2); g.startClock(now: t0); _ = tick(g, 120, gap: 7000)
+    check("合盖睡着的时间不算", Int(g.focusToday(at(121)) / 60) == 25)
+}
+
+scene("一件事里有几个 Agent") {
+    let (e, _, kb, metrics) = fresh()
+    e.claim(dir: "/w/m", to: metrics); e.claim(dir: "/w/kb", to: kb)
+    e.chooseMain(metrics); e.startClock(now: t0)
+    func said(_ s: String, _ m: Double) { e.agentSaid(session: s, agent: "c", dir: "/w/m", at: at(m)) }
+    said("A", 1); said("B", 2); e.agentStopped(session: "A", agent: "c", dir: "/w/m", text: "清单好了，等你确认", at: at(3))
+    said("B", 4)
+    check("跟 B 说话，不会把 A 的等你处理清掉", e.status(metrics) == .waiting(since: at(3), text: "清单好了，等你确认"))
+    check("在同一件事的 Agent 之间来回，不算切换", e.main?.id == metrics && e.tail == nil)
+    said("A", 5)
+    check("跟 A 说话才清掉 A", e.status(metrics) == .running(since: at(5)))
+    e.agentStopped(session: "A", agent: "c", dir: "/w/m", text: "", at: at(6)); e.agentStopped(session: "B", agent: "c", dir: "/w/m", text: "", at: at(7))
+    e.glance(metrics, at: at(8))
+    check("点看过了，整件事都清掉", e.status(metrics) == nil)
 }
 
 scene("旧数据") {
     if let path = CommandLine.arguments.dropFirst().first, let data = FileManager.default.contents(atPath: path) {
         let old = try? JSONDecoder().decode(State.self, from: data)
-        check("上一版存的数据能读出来，一件不少", (old?.items.count ?? 0) == 3 && old?.clockIndex == 1 && old?.items.contains { !$0.note.isEmpty } == true)
+        let raw = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        func column(_ list: String, _ key: String) -> [String] { (raw[list] as? [[String: Any]] ?? []).map { $0[key] as? String ?? "" } }
+        check("上一版存的数据能读出来，和原文件逐项一致", old != nil && !old!.items.isEmpty
+            && old!.items.map(\.name) == column("items", "name") && old!.items.map(\.note) == column("items", "note")
+            && old!.items.map(\.dirs) == (raw["items"] as! [[String: Any]]).map { $0["dirs"] as? [String] ?? [] }
+            && old!.talks.map(\.id) == column("talks", "id") && old!.later.count == (raw["later"] as? [Any] ?? []).count
+            && old!.clockIndex == raw["clockIndex"] as? Int && old!.phase.rawValue == raw["phase"] as? String)
+        if old?.phase == .running { check("升级时正在进行的一轮，也算进今天的专注时间", old?.countingFrom == old?.start && old?.start != nil) }
     }
 }
 
