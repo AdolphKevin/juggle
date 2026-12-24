@@ -9,7 +9,11 @@ final class AppModel: ObservableObject {
     @Published var hotKeyLabel = ""
 
     let engine: Engine
+    /// 要告诉你的一句话，比如没能打开对话
+    @Published var notice: String?
     var onEvent: (EngineEvent) -> Void = { _ in }
+    /// 有提醒到点了；quiet：同一刻已经响过铃
+    var onRemind: (_ quiet: Bool) -> Void = { _ in }
     private let file: URL
     private var timer: Timer?
     /// 没开着的时候时间到了，开起来再补上提醒
@@ -17,6 +21,7 @@ final class AppModel: ObservableObject {
     /// 只要开着就别给它降速，否则菜单栏的时间会停住不走
     private let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "菜单栏计时")
     private let titleQueue = DispatchQueue(label: "juggle.titles", qos: .utility)
+    private let launchQueue = DispatchQueue(label: "juggle.launch", qos: .userInitiated)
     private var nextTitleCheck = Date.distantPast
 
     init() {
@@ -59,25 +64,34 @@ final class AppModel: ObservableObject {
         drainInbox()
         if date >= nextTitleCheck { nextTitleCheck = date.addingTimeInterval(5); refreshTitles() }
         let event = engine.tick(now: date)
-        if event != nil || engine.state.aliveAt != state.aliveAt { sync() }
+        let reminded = !engine.takeReminders(date).isEmpty
+        if event != nil || reminded || engine.state.aliveAt != state.aliveAt { sync() }
         if let event { onEvent(event) }
+        if reminded { onRemind(event != nil) }
     }
 
     /// 收 Agent 接入的消息。只改状态，不弹窗、不出声。
     private func drainInbox() {
         let knocks = Inbox.take()
         guard !knocks.isEmpty else { return }
+        var taken: [UUID] = []
         for k in knocks where Date().timeIntervalSince(k.at) < 86400 {
             let dir = Self.projectRoot(k.dir)
             switch k.kind {
-            case .said: engine.agentSaid(session: k.session, agent: k.agent, dir: dir, at: k.at, live: Date().timeIntervalSince(k.at) < 90)
-            case .stopped: engine.agentStopped(session: k.session, agent: k.agent, dir: dir, text: k.text, at: k.at)
+            case .said: engine.agentSaid(session: k.session, agent: k.agent, dir: dir, at: k.at, live: Date().timeIntervalSince(k.at) < 90, hand: k.hand)
+            case .stopped: engine.agentStopped(session: k.session, agent: k.agent, dir: dir, text: k.text, at: k.at, hand: k.hand)
             case .resumed: engine.agentResumed(session: k.session, agent: k.agent, dir: dir, at: k.at)
+            case .took:
+                if let id = k.sub { taken.append(id); engine.took(id, session: k.session, agent: k.agent, dir: dir, at: k.at) }
+            case .suggested:
+                if let id = k.sub { engine.suggest(id, k.text, agent: k.agent) }
             }
+            if let b = k.block { engine.setBlock(session: k.session, b) }
             if let p = k.transcript { engine.setTranscript(session: k.session, p) }
             if let t = k.title { engine.setTitle(session: k.session, t) }
         }
         sync()
+        taken.forEach(Waiting.unclaim) // 存好了才撤凭据，中间不会有人再领到
     }
 
     /// 标题往往在 Agent 第一次答完之后才生成，所以要隔几秒再去看一眼
@@ -114,6 +128,69 @@ final class AppModel: ObservableObject {
         sync()
     }
 
+    // MARK: 交给 Agent
+
+    /// 可以在哪些目录里做：这个任务用过的在前
+    func dirs(for item: Item) -> [String] {
+        let own = item.dirs + engine.talks(of: item.id).sorted { $0.lastAt > $1.lastAt }.map(\.dir)
+        let others = state.talks.sorted { $0.lastAt > $1.lastAt }.map(\.dir)
+        var seen = Set<String>()
+        return (own + others).filter { seen.insert($0).inserted && FileManager.default.fileExists(atPath: $0) }
+    }
+
+    func handOff(_ item: Item, _ sub: Sub, agent: String, dir: String, worktree: Bool, prompt: String) {
+        cancelLaunch(sub)
+        var token: String?
+        act { token = $0.hand(item.id, sub.id, to: agent) }
+        guard let token else { return }
+        Waiting.unclaim(sub.id)
+        let recent = state.talks.filter { !$0.block.isEmpty }.sorted { $0.lastAt > $1.lastAt }
+        let near = (recent.filter { $0.dir == dir } + recent.filter { $0.dir != dir }).prefix(5).map(\.block)
+        let tree = worktree ? "juggle-" + sub.id.uuidString.prefix(8).lowercased() : nil
+        launchQueue.async { [weak self] in
+            do {
+                let launch = Launch(agent: agent, dir: dir, prompt: prompt, hand: token, worktree: tree)
+                if case .copied = try Launcher.start(launch, id: token, name: sub.name.shortName, near: near) {
+                    DispatchQueue.main.async { self?.notice = "命令已经复制好，粘贴到任意终端里执行，对话就会打开。" }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self?.act { $0.release(item.id, sub.id) }
+                    self?.notice = (error as? Launcher.Problem)?.message ?? error.localizedDescription
+                }
+            }
+        }
+    }
+
+    /// 还没在终端里打开的，命令再给一次
+    func pendingLaunch(_ sub: Sub) -> String? { state.hands.first { $0.value.sub == sub.id && Launch.isWaiting($0.key) }?.key }
+
+    private func cancelLaunch(_ sub: Sub) {
+        for (token, h) in state.hands where h.sub == sub.id { Launch.cancel(token) }
+    }
+
+    func release(_ item: Item, _ sub: Sub) {
+        cancelLaunch(sub)
+        Waiting.unclaim(sub.id)
+        act { $0.release(item.id, sub.id) }
+    }
+
+    func queue(_ item: Item, _ sub: Sub, dir: String) {
+        cancelLaunch(sub)
+        Waiting.unclaim(sub.id)
+        act { $0.queue(item.id, sub.id, dir: dir) }
+    }
+
+    func reveal(_ talk: Talk) {
+        launchQueue.async { [weak self] in
+            var text: String?
+            do {
+                if case .copied = try Launcher.reveal(talk) { text = "不知道这个对话开在哪个窗口。继续它的命令已经复制好，粘贴到终端就能用；原来的窗口还开着的话，请直接回那里。" }
+            } catch { text = (error as? Launcher.Problem)?.message ?? error.localizedDescription }
+            if let text { DispatchQueue.main.async { self?.notice = text } }
+        }
+    }
+
     private func sync() {
         state = engine.state
         if let data = try? JSONEncoder().encode(state) { try? data.write(to: file, options: .atomic) }
@@ -132,19 +209,24 @@ final class AppModel: ObservableObject {
     }
 
     /// 今天专注了多久：1 小时 20 分
-    var focusToday: String {
-        let m = Int(engine.focusToday(now) / 60)
+    var focusToday: String { Self.span(engine.focusToday(now)) }
+
+    static func span(_ t: TimeInterval) -> String {
+        let m = Int(t / 60)
         return m < 60 ? "\(m) 分钟" : m % 60 == 0 ? "\(m / 60) 小时" : "\(m / 60) 小时 \(m % 60) 分"
     }
 
-    var barTitle: String {
+    /// 专注时到点的提醒先不弹，只在这里露一下
+    var barTitle: String { phaseTitle + (engine.heldReminders(now) > 0 ? " · 有提醒" : "") }
+
+    private var phaseTitle: String {
         switch state.phase {
         case .running:
             let m = timeLeft
             if let i = state.insertion {
                 return "\(m)  \(i.clipped(14))" + (engine.main.map { " ↩ \($0.name.clipped(14))" } ?? "")
             }
-            return "\(m)  \(engine.main?.name.clipped(engine.tail == nil ? String.widthLimit : 14) ?? "选择任务")" + tailText
+            return "\(m)  \(engine.mainSub?.name.clipped(engine.tail == nil ? String.widthLimit : 14) ?? engine.main?.name.clipped(engine.tail == nil ? String.widthLimit : 14) ?? "选择任务")" + tailText
         case .overtime:
             return "时间到 +\(timeOver)  " + (state.insertion ?? engine.main?.name ?? "").clipped(14) + (state.insertion == nil ? tailText : "")
         case .resting: return "休息 \(timeLeft)"

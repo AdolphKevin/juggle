@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Juggle 任务面板设计</title>
+<style>
+:root { --page: #c9cace; --bg: #f1f1f4; --side: #e8e8ec; --card: #fff; --cardOn: #fdf0ed; --field: #fff; --chip: #e6e6ea; --line: #dcdce1; --ink: #1d1d20; --dim: #5e5e67; --red: #c23b26; --play: #f9ddd7; --face: #f8e1dc; --tom: #dd4b37; --wait: #8a4b00; --run: #1f5f9e; }
+[data-theme=dark] { color-scheme: dark; --page: #3a3b41; --bg: #0f0f14; --side: #1a1a20; --card: #1d1d24; --cardOn: #2b2527; --field: #26272e; --chip: #30313a; --line: #30313a; --ink: #f0f0f3; --dim: #a0a0aa; --red: #ff6652; --play: #5a2429; --face: #3d282a; --tom: #e2614f; --wait: #f0b35c; --run: #7db8f2; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 28px 16px 64px; background: var(--page); color: var(--ink); font: 13px/1.5 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; border-radius: 6px; padding: 5px 10px; background: var(--chip); }
+button.primary { background: #c23b26; color: #fff; font-weight: 600; }
+button.plain { background: transparent; color: var(--dim); }
+input, select, textarea { border: 0; border-radius: 7px; background: var(--field); padding: 9px 12px; width: 100%; }
+input::placeholder { color: var(--dim); opacity: 1; }
+:focus-visible { outline: 2px solid var(--run); outline-offset: 1px; }
+b { font-weight: 600; }
+.small { font-size: 12px; color: var(--dim); }
+.wait { color: var(--wait); } .run { color: var(--run); } .red { color: var(--red); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.wrap { max-width: 1140px; margin: 0 auto; display: grid; gap: 14px; }
+.cap { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 14px; }
+.cap h2 { margin: 0; font-size: 16px; }
+.cap button { margin-left: auto; }
+.win { background: var(--bg); border-radius: 12px; overflow: hidden; box-shadow: 0 10px 34px rgba(0,0,0,.3); }
+
+/* 三栏 */
+.cols { display: grid; grid-template-columns: 176px minmax(0, 1fr) 356px; min-height: 740px; }
+nav { background: var(--side); padding: 18px 8px; display: flex; flex-direction: column; gap: 2px; }
+nav strong { padding: 0 10px 14px; font-size: 15px; }
+nav button { display: flex; align-items: center; gap: 10px; padding: 9px 10px; background: transparent; text-align: left; border-radius: 7px; }
+nav button[aria-current=true] { background: var(--chip); }
+nav svg { flex: none; }
+nav .n { margin-left: auto; color: var(--dim); font-size: 12px; }
+nav hr { width: calc(100% - 20px); border: 0; border-top: 1px solid var(--line); margin: 10px; }
+main { position: relative; padding: 22px 18px 96px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+main h1 { margin: 0; font-size: 21px; line-height: 1.3; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--card); border-radius: 9px; padding: 12px 6px; text-align: center; }
+.stats b { display: block; font-size: 22px; line-height: 1.35; color: var(--red); font-variant-numeric: tabular-nums; }
+.stats small { font-size: 12px; font-weight: 400; }
+.cards { display: grid; gap: 5px; }
+.card { display: flex; align-items: center; gap: 8px; background: var(--card); border-radius: 8px; padding: 0 12px; min-height: 48px; }
+.card.on { background: var(--cardOn); }
+.card .open { flex: 1; min-width: 0; background: none; text-align: left; padding: 9px 4px; display: grid; gap: 3px; }
+.card .name, .sub .name { font-size: 14px; overflow-wrap: anywhere; }
+.card .side { flex: none; text-align: right; font-size: 12px; color: var(--dim); }
+.gone .name { color: var(--dim); text-decoration: line-through; }
+
+/* 圆形勾选、播放 */
+.check, .play { flex: none; width: 18px; height: 18px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+.check { border: 1.5px solid var(--dim); background: none; color: transparent; }
+.check[aria-pressed=true] { background: var(--dim); color: var(--bg); }
+.play { background: var(--play); color: var(--red); }
+.play.on { background: #c23b26; color: #fff; }
+
+/* 番茄钟：一轮一个，表盘按专注时间顺时针填；满一轮是实心，露出指针 */
+.toms { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.toms:empty { display: none; }
+.tom { flex: none; display: block; }
+.tom .face { fill: var(--face); stroke: var(--tom); stroke-width: 1.8; }
+.tom .pie, .tom.full .face { fill: var(--tom); }
+.tom .hands { fill: none; stroke: #fff; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.tom .leaf { fill: #4a9c55; }
+/* 深色下比浅色柔一点：没做满的外圈变细变暗，满的保持亮 */
+[data-theme=dark] .tom .face { stroke: #ab564b; stroke-width: 1.4; }
+[data-theme=dark] .tom.full .face { stroke: var(--tom); }
+[data-theme=dark] .tom .hands { stroke: #ffeeea; }
+[data-theme=dark] .tom .leaf { fill: #6fa878; }
+
+/* 详情 */
+aside { background: var(--card); margin: 14px 14px 14px 0; border-radius: 10px; padding: 18px 16px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.head { display: flex; gap: 8px; align-items: flex-start; }
+.head .check, .head .play { margin-top: 4px; }
+.head h2 { margin: 0 0 0 4px; font-size: 17px; line-height: 1.5; overflow-wrap: anywhere; }
+.line { border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 8px; }
+.between { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.field { display: grid; gap: 6px; font-size: 12px; color: var(--dim); }
+.field input, .field select, .field textarea { font-size: 13px; color: var(--ink); }
+.sub { display: flex; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.sub .check, .sub .play { margin-top: 2px; }
+.sub .txt { flex: 1; min-width: 0; margin-left: 2px; display: grid; gap: 3px; justify-items: start; }
+.sub .row { margin-top: 3px; } .sub .row button { padding: 3px 9px; font-size: 12px; }
+
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; } .meta:empty { display: none; }
+.plan { gap: 4px; } .plan label { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 8px; min-height: 34px; color: var(--dim); }
+.plan input, .plan select { width: auto; background: transparent; padding: 5px 6px; text-align: right; color: var(--ink); }
+.plan select option { background: var(--card); }
+.plan .due input { color: var(--red); }
+
+/* 底部计时条 */
+.dock { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); width: min(400px, calc(100% - 36px)); display: flex; align-items: center; gap: 12px; background: var(--field); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+.dock .time { font-size: 19px; font-weight: 600; color: var(--red); font-variant-numeric: tabular-nums; }
+.dock .what { flex: 1; min-width: 0; }
+.dock .what div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.pair { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 28px; align-items: start; }
+.pop .part { padding: 14px 16px; display: grid; gap: 9px; border-bottom: 1px solid var(--line); }
+.pop .part:last-child { border: 0; }
+.pop .item { display: flex; gap: 12px; align-items: flex-start; } .pop .item > div { flex: 1; }
+.term { background: #1c1d21; color: #e6e6ea; padding: 22px 24px; font: 13px/1.65 "SF Mono", Menlo, "PingFang SC", monospace; display: grid; gap: 14px; overflow-wrap: anywhere; }
+.term .say { background: #2b2d33; border-radius: 6px; padding: 8px 12px; }
+.term .out { padding-left: 16px; color: #c9cad1; } .term .g { color: #a5a6ae; }
+
+dialog { width: 480px; max-width: calc(100vw - 32px); border: 0; border-radius: 12px; padding: 24px; background: var(--card); color: var(--ink); box-shadow: 0 18px 50px rgba(0,0,0,.45); }
+dialog::backdrop { background: rgba(0,0,0,.5); }
+dialog form { display: grid; gap: 16px; } dialog h2 { margin: 0; font-size: 18px; }
+dialog fieldset { border: 0; margin: 0; padding: 0; display: flex; gap: 18px; } dialog legend { padding: 0 0 6px; }
+dialog .pick { display: flex; gap: 6px; align-items: center; } dialog .pick input { width: auto; }
+dialog textarea { height: 176px; resize: vertical; }
+dialog .row button { padding: 8px 14px; } dialog .row .plain { margin-right: auto; }
+[data-theme=light] aside, [data-theme=light] dialog { --field: #f1f1f4; }
+[data-theme=light] nav button[aria-current=true] { background: #d5d5db; }
+@media (max-width: 940px) {
+  .cols, .pair { grid-template-columns: minmax(0, 1fr); }
+  .cols { min-height: 0; } aside { margin: 0 14px 14px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="cap"><h2>任务面板</h2><span>可以直接点着试。任务都是示例，今天固定为 12 月 24 日，时间不会走，刷新后恢复原样。</span><button id="theme">看浅色</button></div>
+  <div class="win" id="panel"><div class="cols">
+    <nav aria-label="分类"><strong>Juggle</strong><div id="views" style="display:contents"></div></nav>
+    <main>
+      <h1 id="viewName"></h1>
+      <div class="stats" id="stats"></div>
+      <form id="newTask"><input aria-label="新建任务" placeholder="＋ 新建任务，回车保存"></form>
+      <div class="cards" id="cards"></div>
+      <div class="dock" id="dock"></div>
+    </main>
+    <aside id="detail" aria-label="任务详情">
+      <div class="head" id="head"></div>
+      <label class="field">做到哪了<input id="note" placeholder="比如：倾向方案 A，还差确认数据量"></label>
+      <div class="line plan">
+        <label id="dueRow"><span data-i="M2.500 3.500h11v10h-11zM2.500 6.500h11M5.500 2v3M10.500 2v3"></span>日期<input type="date" id="due"></label>
+        <label><span data-i="M4 11.500V7a4 4 0 0 1 8 0v4.500l1 1H3zM7 14.500h2"></span>提醒<input type="datetime-local" id="remind"></label>
+        <label><span data-i="M13 8a5 5 0 1 1-1.500-3.500M13 2v3h-3"></span>重复<select id="repeat"><option value="">不重复</option><option value="day">每天</option><option value="work">每个工作日</option><option value="week">每周</option><option value="month">每月</option></select></label>
+        <span class="small" id="planHint"></span>
+      </div>
+      <div class="line"><div class="between"><b>番茄钟</b><span class="small" id="tomText"></span></div><span class="toms" id="toms"></span><span class="small" id="tomSplit"></span></div>
+      <div class="line" style="gap:0"><div class="between"><b>子任务</b><span class="small" id="progress"></span></div><div id="subs"></div>
+        <form id="newSub" style="margin-top:12px"><input aria-label="添加子任务" placeholder="＋ 添加子任务，回车保存"></form></div>
+    </aside>
+  </div></div>
+
+  <div class="pair">
+    <div>
+      <div class="cap" style="margin-bottom:12px"><h2>菜单栏小窗</h2><span>只管眼前，其余去面板看。</span></div>
+      <div class="win pop">
+        <div class="part">
+          <div class="between"><b style="font-size:16px">整理发版清单</b><b class="red">16:42</b></div>
+          <div class="row"><span class="small">metrics</span><span class="toms" id="popToms"></span></div>
+          <label class="field">做到哪了<input value="口径已定，等发版清单出来就能交付"></label>
+        </div>
+        <div class="part">
+          <span class="small">等你处理</span>
+          <div class="item"><div><b>metrics / 整理发版清单</b><div class="small wait">有两个仓库要不要一起发，需要你定</div></div><button data-term>打开对话</button></div>
+          <div class="item"><div><b>kb-unanswered / 导出问题</b><div class="small wait">已导出并分好类，等你验收</div></div><button data-term>打开对话</button></div>
+        </div>
+        <div class="part"><div class="row"><button class="primary" id="openPanel" style="margin-right:auto">打开任务面板</button><button>提前结束</button><button>新建任务</button></div></div>
+      </div>
+    </div>
+    <div>
+      <div class="cap" style="margin-bottom:12px"><h2>Agent 那一侧</h2><span>在开着的对话里说一句，它就自己来取。</span></div>
+      <div class="win term" id="term" tabindex="-1">
+        <div class="say">&gt; 看看 Juggle 里有没有这个项目能做的，取一个做</div>
+        <div><span class="g">$</span> juggle tasks --dir .<div class="out">4f2a  metrics / 更新指标说明文档</div></div>
+        <div><span class="g">$</span> juggle take 4f2a<div class="out">已领取。目前做到：口径已定，等发版清单出来就能交付<br>只做这一个子任务，做完停下来等人验收。</div></div>
+        <div><span class="g">$</span> juggle suggest 4f2a "补一张指标关系图"<div class="out">已作为建议提交，由人决定要不要加入。</div></div>
+        <div>说明文档已更新，新增 3 个指标的口径。等你验收。</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<dialog id="sheet" aria-labelledby="sheetTitle"><form method="dialog">
+  <div><h2 id="sheetTitle">交给 Agent</h2><span class="small" id="path"></span></div>
+  <fieldset><legend class="small">用哪个</legend>
+    <label class="pick"><input type="radio" name="who" value="Claude Code" checked>Claude Code</label>
+    <label class="pick"><input type="radio" name="who" value="Codex">Codex</label></fieldset>
+  <label class="field">在哪个目录<select id="dir"><option>metrics-service</option><option>metrics-web</option></select></label>
+  <label class="pick"><input type="checkbox" checked>在单独的 worktree 里改，不碰我手上的代码</label>
+  <label class="field">交代给它的话，发出前可以改<textarea id="brief"></textarea></label>
+  <span class="small">它停下来时会显示“等你处理”。要不要算完成，由你来勾。</span>
+  <div class="row"><button class="plain" value="cancel">取消</button><button value="queue">放着等它来取</button><button class="primary" value="send">现在打开对话</button></div>
+</form></dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+// 文字一律走 textContent，输入什么就显示什么
+const el = (tag, cls, text, onclick) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  if (onclick) e.onclick = onclick;
+  return e;
+};
+const svg = (d, size, attrs = 'fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"') => {
+  const t = document.createElement('template');
+  t.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 16 16" aria-hidden="true" ${attrs}><path d="${d}"/></svg>`;
+  return t.content.firstChild;
+};
+
+// ---- 示例数据 ----
+// tom：第几轮、几点、在这里专注了几分钟。同一轮分在几个子任务上，任务那一层合成一个
+const ROUND = 25, ELAPSED = 8;
+const tom = (round, at, min, live = false) => ({ round, at, min, live });
+const sub = (name, st, who = '', line = '', toms = []) => ({ name, st, who, line, toms });
+const task = (name, group, right, note, toms = [], subs = [], due = '', remind = '', repeat = '') => ({ name, group, right, note, toms, subs, due, remind, repeat });
+let round = 13;
+let tasks = [
+  task('metrics', 'now', '刚看过', '口径已定，等发版清单出来就能交付', [], [
+    sub('和数据组确认指标口径', 'done', '', '', [tom(8, '昨天 15:10', 25), tom(9, '昨天 15:42', 25)]),
+    sub('整理发版清单', 'wait', 'Claude Code', '有两个仓库要不要一起发，需要你定', [tom(10, '今天 09:30', 11), tom(11, '今天 10:05', 10), tom(13, '', ELAPSED, true)]),
+    sub('补上接口层测试', 'run', 'Codex', '已跑 6 分钟', [tom(11, '今天 10:15', 15)]),
+    sub('更新指标说明文档', 'queue', '', '目录 metrics-service'),
+    sub('跟同事讲一遍改动', 'todo')], '2026-12-24', '2026-12-24T17:00'),
+  task('kb-unanswered', 'now', '2 轮没看', '先看没答上来的问题集中在哪几类',
+    [tom(1, '周一 10:00', 25), tom(2, '周一 10:31', 25), tom(3, '周一 14:00', 25), tom(4, '周二 09:20', 6)], [
+    sub('导出上周没答上来的问题', 'wait', 'Claude Code', '已导出并分好类，等你验收', [tom(5, '周二 11:00', 25), tom(6, '周二 16:15', 25), tom(7, '昨天 10:40', 25), tom(10, '今天 09:41', 14)]),
+    sub('给每一类补一篇知识', 'suggest', 'Claude Code', '加入后才算子任务')], '2026-12-25'),
+  task('给同事整理设计', 'now', '刚看过', '', [tom(12, '今天 11:10', 19)]),
+  task('清理旧的定时任务', 'later', '', '', [], [sub('列出还在跑的定时任务', 'todo')], '2026-12-28', '2026-12-28T10:00', 'month'),
+  task('回复供应商报价', 'later', '', '', [], [], '2026-12-23'),
+];
+let strays = [{ name: '升级 Go 版本', where: 'Codex，目录 infra-tools' }];
+let view = 'now', sel = tasks[0], focus = { t: tasks[0], s: tasks[0].subs[1] }, handing = null;
+
+// ---- 日期、提醒、重复 ----
+const TODAY = '2026-12-24';
+const REPEAT = { day: '每天', work: '每个工作日', week: '每周', month: '每月' };
+const parse = (d) => new Date(d + 'T00:00:00Z');
+const iso = (d) => d.toISOString().slice(0, 10);
+const plus = (d, n) => { const x = parse(d); x.setUTCDate(x.getUTCDate() + n); return iso(x); };
+function dayName(d) {
+  if (d === TODAY) return '今天';
+  if (d === plus(TODAY, 1)) return '明天';
+  if (d === plus(TODAY, -1)) return '昨天';
+  return `${+d.slice(5, 7)} 月 ${+d.slice(8)} 日`;
+}
+// 从原定日期往后推，直到晚于今天；每月的 31 号遇到小月落在月底
+function nextDue(due, how) {
+  const first = parse(due), dom = first.getUTCDate();
+  let d = due, n = 0;
+  do {
+    n += 1;
+    if (how === 'month') {
+      const y = first.getUTCFullYear(), m = first.getUTCMonth() + n;
+      d = iso(new Date(Date.UTC(y, m, Math.min(dom, new Date(Date.UTC(y, m + 1, 0)).getUTCDate()))));
+    } else d = plus(due, how === 'week' ? n * 7 : n);
+  } while (d <= TODAY || (how === 'work' && [0, 6].includes(parse(d).getUTCDay())));
+  return d;
+}
+// 完成重复任务：这一次留在已完成，另起下一次，番茄钟从头记
+function spawnNext(t) {
+  const due = nextDue(t.due, t.repeat);
+  const gap = (parse(due) - parse(t.due)) / 86400000;
+  const subs = t.subs.filter((s) => s.st !== 'suggest').map((s) => sub(s.name, 'todo'));
+  const next = task(t.name, 'later', '', '', [], subs, due, t.remind && plus(t.remind.slice(0, 10), gap) + t.remind.slice(10), t.repeat);
+  tasks.push(next);
+  return next;
+}
+const planText = (t) => [
+  t.due && dayName(t.due),
+  t.remind && (t.remind.slice(0, 10) === t.due ? '' : dayName(t.remind.slice(0, 10)) + ' ') + t.remind.slice(11) + ' 提醒',
+  REPEAT[t.repeat]].filter(Boolean).join(' · ');
+
+// ---- 番茄钟 ----
+function merge(list) {
+  const by = new Map();
+  for (const p of list) {
+    const m = by.get(p.round);
+    if (m) { m.min += p.min; m.live = m.live || p.live; } else by.set(p.round, { ...p });
+  }
+  return [...by.values()].sort((a, b) => a.round - b.round);
+}
+const allToms = (t) => merge([t.toms, ...t.subs.map((s) => s.toms)].flat());
+const minutes = (list) => list.reduce((a, p) => a + p.min, 0);
+const time = (m) => (m < 60 ? m + ' 分钟' : Math.floor(m / 60) + ' 小时' + (m % 60 ? ' ' + (m % 60) + ' 分' : ''));
+const fulls = (list) => list.filter((p) => p.min >= ROUND).length;
+
+function icon(p, size) {
+  const part = Math.min(1, p.min / ROUND), full = part === 1;
+  const a = part * 2 * Math.PI, r = 8.8; // 圆心 12,13.5，从 12 点方向起
+  const inside = full ? '<path class="hands" d="M12 8.3v5.2l3.3 2"/>'
+    : `<path class="pie" d="M12 13.5V${13.5 - r}A${r} ${r} 0 ${part > 0.5 ? 1 : 0} 1 ${12 + r * Math.sin(a)} ${13.5 - r * Math.cos(a)}Z"/>`;
+  const t = document.createElement('template');
+  t.innerHTML = `<svg class="tom${full ? ' full' : ''}" width="${size}" height="${size}" viewBox="0 0 24 24" role="img"><title></title><path class="leaf" d="M12 4.6C10.5 4.6 8.2 3.9 7.4 1.6 9.8 1.2 11.5 2.3 12 4.6ZM12 4.6C13.5 4.6 15.8 3.9 16.6 1.6 14.2 1.2 12.5 2.3 12 4.6Z"/><circle class="face" cx="12" cy="13.5" r="${r}"/>${inside}</svg>`;
+  t.content.querySelector('title').textContent = p.live ? `正在进行，已专注 ${p.min} 分钟` : `${p.at}，专注 ${p.min} 分钟${full ? '，完整一轮' : ''}`;
+  return t.content.firstChild;
+}
+// 地方小就只画最近几个，前面的用数字代替
+function icons(list, size, max = Infinity) {
+  const hidden = Math.max(0, list.length - max);
+  const out = list.slice(hidden).map((p) => icon(p, size));
+  return hidden ? [el('span', 'small', '+' + hidden), ...out] : out;
+}
+
+function stop() {
+  if (!focus) return;
+  const at = focus.s || focus.t;
+  at.toms.forEach((p) => { if (p.live) { p.live = false; p.at = '今天 11:32'; } });
+  at.toms = at.toms.filter((p) => p.min >= 1); // 不到 1 分钟不记
+  focus = null;
+}
+// 计时中换过去，还是同一轮；停着的时候点，才是新的一轮
+function play(t, s = null) {
+  if (focus && focus.t === t && focus.s === s) { stop(); render(); return; }
+  if (focus) stop(); else round += 1;
+  const at = s || t;
+  const same = at.toms.find((p) => p.round === round);
+  if (same) same.live = true; else at.toms.push(tom(round, '', 0, true));
+  t.group = 'now'; t.right = '刚看过';
+  focus = { t, s };
+  render();
+}
+
+// ---- 界面 ----
+const LABEL = { wait: '等你处理', run: 'AI 处理中', queue: '等 Agent 来取', suggest: 'Agent 建议' };
+const count = (t, st) => t.subs.filter((s) => s.st === st).length;
+const real = (t) => t.subs.length - count(t, 'suggest');
+const VIEWS = {
+  now: ['进行中', 'M8 1.8a6.200 6.200 0 1 0 0 12.400A6.200 6.200 0 1 0 8 1.800M8 4.500V8l2.300 1.500', '#ef6a56', (t) => t.group === 'now'],
+  wait: ['等你处理', 'M4 11.500V7a4 4 0 0 1 8 0v4.500l1 1H3zM7 14.500h2', '#d9963a', (t) => t.group !== 'done' && count(t, 'wait') > 0],
+  today: ['今天', 'M8 5a3 3 0 1 0 0 6 3 3 0 1 0 0-6M8 1v1.500M8 13.500V15M1 8h1.500M13.500 8H15M3 3l1 1M12 12l1 1M13 3l-1 1M4 12l-1 1', '#5fa86a', (t) => t.group !== 'done' && !!t.due && t.due <= TODAY],
+  plan: ['已安排', 'M2.500 3.500h11v10h-11zM2.500 6.500h11M5.500 2v3M10.500 2v3', '#9a86d8', (t) => t.group !== 'done' && !!t.due],
+  later: ['稍后做', 'M2 9.500h3.500l1 2h3l1-2H14M2 9.500 4 3h8l2 6.500V13H2z', '#4a94dc', (t) => t.group === 'later'],
+  done: ['已完成', 'M8 1.800a6.200 6.200 0 1 0 0 12.400A6.200 6.200 0 1 0 8 1.800M5.300 8.200l2 2 3.500-4', '#5fa86a', (t) => t.group === 'done'],
+  stray: ['未归类对话', 'M2 3h12v8.500H7L4 14v-2.500H2z', '#8d8d98', () => false],
+};
+
+function check(on, name, onclick) {
+  const b = el('button', 'check', '', onclick);
+  b.append(svg('M4 8.500 7 11.500 12 5.500', 12));
+  b.setAttribute('aria-pressed', on);
+  b.setAttribute('aria-label', (on ? '放回：' : '完成：') + name);
+  return b;
+}
+function playBtn(t, s = null) {
+  const on = !!focus && focus.t === t && focus.s === s;
+  const b = el('button', 'play' + (on ? ' on' : ''), '', () => play(t, s));
+  b.append(svg(on ? 'M5 5h6v6H5z' : 'M6 4.300v7.400L12 8z', 12, 'fill="currentColor"'));
+  b.setAttribute('aria-label', (on ? '结束专注：' : '专注：') + (s || t).name);
+  b.title = on ? '结束专注' : '专注这个';
+  return b;
+}
+function toggleTask(t) {
+  if (t.group === 'done') {
+    t.group = 'now';
+    tasks = tasks.filter((x) => x !== t.next); // 放回来，就不要另起的那一次了
+    t.next = null;
+  } else {
+    if (focus && focus.t === t) stop();
+    t.group = 'done';
+    if (t.repeat) t.next = spawnNext(t);
+  }
+  render();
+}
+
+function card(t) {
+  const c = el('div', 'card' + (t === sel ? ' on' : '') + (t.group === 'done' ? ' gone' : ''));
+  const open = el('button', 'open', '', () => { sel = t; render(); });
+  open.setAttribute('aria-current', t === sel);
+  const list = el('span', 'toms');
+  list.append(...icons(allToms(t), 13, 10));
+  const meta = el('span', 'meta');
+  if (list.children.length) meta.append(list);
+  if (planText(t)) meta.append(el('span', 'small' + (t.group !== 'done' && t.due && t.due <= TODAY ? ' red' : ''), planText(t)));
+  open.append(el('span', 'name', t.name), meta);
+  const side = el('div', 'side');
+  if (t.group !== 'done') {
+    if (count(t, 'wait')) side.append(el('div', 'wait', count(t, 'wait') + ' 个等你处理'));
+    else if (count(t, 'run')) side.append(el('div', 'run', count(t, 'run') + ' 个 AI 处理中'));
+    const cur = focus && focus.t === t;
+    const bits = [cur ? '当前专注' : t.right, real(t) ? count(t, 'done') + '/' + real(t) : ''].filter(Boolean);
+    side.append(el('div', cur ? 'red' : '', bits.join(' · ')));
+  }
+  c.append(check(t.group === 'done', t.name, () => toggleTask(t)));
+  if (t.group !== 'done') c.append(playBtn(t));
+  c.append(open, side);
+  return c;
+}
+
+function strayCard(x) {
+  const c = el('div', 'card');
+  const txt = el('div', 'open');
+  txt.append(el('span', 'name', x.name), el('span', 'small', x.where));
+  const pick = el('select');
+  pick.style.width = 'auto';
+  pick.setAttribute('aria-label', '归到哪个任务');
+  pick.append(new Option('归到…', ''), ...tasks.filter((t) => t.group !== 'done').map((t, i) => new Option(t.name, tasks.indexOf(t))));
+  pick.onchange = () => {
+    sel = tasks[pick.value];
+    sel.subs.push(sub(x.name, 'run', 'Codex', '已跑 2 分钟'));
+    strays = strays.filter((y) => y !== x);
+    view = 'now';
+    render();
+  };
+  c.append(txt, pick, el('button', 'plain', '忽略', () => { strays = strays.filter((y) => y !== x); render(); }));
+  return c;
+}
+
+function openTerm() { $('term').scrollIntoView({ block: 'center' }); $('term').focus({ preventScroll: true }); }
+
+function subRow(s) {
+  const done = s.st === 'done', t = sel;
+  const set = (st, line = '') => () => { s.st = st; s.line = line; render(); };
+  const r = el('div', 'sub' + (done ? ' gone' : ''));
+  if (s.st !== 'suggest') r.append(check(done, s.name, () => {
+    if (!done && focus && focus.s === s) stop();
+    set(done ? 'todo' : 'done')();
+  }));
+  if (!done && s.st !== 'suggest' && t.group !== 'done') r.append(playBtn(t, s));
+  const txt = el('div', 'txt');
+  const toms = el('span', 'toms');
+  toms.append(...icons(s.toms, 13));
+  if (s.toms.length) { const m = el('span', 'small', time(minutes(s.toms))); m.style.marginLeft = '4px'; toms.append(m); }
+  txt.append(el('span', 'name', s.name), toms);
+  if (LABEL[s.st]) {
+    const line = el('div', 'small ' + s.st);
+    line.append(el('b', '', LABEL[s.st]), ' ' + [s.who, s.line].filter(Boolean).join('：'));
+    txt.append(line);
+  }
+  const acts = el('div', 'row');
+  if (s.st === 'todo') acts.append(el('button', '', '交给 Agent', () => hand(s)));
+  if (s.st === 'queue') acts.append(el('button', '', '收回', set('todo')));
+  if (s.st === 'wait' || s.st === 'run') acts.append(el('button', '', '打开对话', openTerm));
+  if (s.st === 'suggest') acts.append(el('button', '', '加入', set('todo')),
+    el('button', 'plain', '忽略', () => { t.subs = t.subs.filter((x) => x !== s); render(); }));
+  if (acts.children.length) txt.append(acts);
+  r.append(txt);
+  return r;
+}
+
+function render() {
+  $('views').replaceChildren(...Object.entries(VIEWS).flatMap(([k, [name, d, color, has]]) => {
+    const b = el('button', '', '', () => { view = k; const first = tasks.find(has); if (first && !has(sel)) sel = first; render(); });
+    const i = svg(d, 16, `fill="none" stroke="${color}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"`);
+    b.append(i, el('span', '', name), el('span', 'n', String(k === 'stray' ? strays.length : tasks.filter(has).length)));
+    b.setAttribute('aria-current', k === view);
+    return k === 'stray' ? [el('hr'), b] : [b];
+  }));
+  const shown = tasks.filter(VIEWS[view][3]);
+  if (view === 'today' || view === 'plan') shown.sort((a, b) => a.due.localeCompare(b.due));
+  $('viewName').textContent = VIEWS[view][0];
+  const today = merge(tasks.flatMap((t) => [t.toms, ...t.subs.map((s) => s.toms)].flat()).filter((p) => p.live || p.at.startsWith('今天')));
+  const m = minutes(today);
+  const stat = (big, label) => { const d = el('div'), b = el('b'); big.forEach(([n, u]) => b.append(String(n), el('small', '', u))); d.append(b, el('span', 'small', label)); return d; };
+  $('stats').replaceChildren(
+    stat(m < 60 ? [[m, '分']] : [[Math.floor(m / 60), '时'], [m % 60, '分']], '今天专注'),
+    stat([[fulls(today), '轮']], '今天完整'),
+    stat([[tasks.filter((t) => t.group !== 'done').reduce((a, t) => a + count(t, 'wait'), 0), '个']], '等你处理'),
+    stat([[tasks.filter(VIEWS.done[3]).length, '个']], '今天完成'));
+  $('cards').replaceChildren(...(view === 'stray' ? strays.map(strayCard) : shown.map(card)));
+  if (!$('cards').children.length) $('cards').append(el('span', 'small', '这里还没有'));
+
+  const dock = [el('span', 'time', focus ? '16:42' : '25:00')];
+  const what = el('div', 'what');
+  what.append(el('div', '', focus ? (focus.s || focus.t).name : '还没开始专注'), el('div', 'small', focus ? (focus.s ? focus.t.name : '整个任务') : '点任务或子任务前的播放键开始'));
+  dock.push(what);
+  if (focus) dock.push(el('button', '', '提前结束', () => { stop(); render(); }));
+  $('dock').replaceChildren(...dock);
+
+  const list = allToms(sel);
+  $('head').replaceChildren(check(sel.group === 'done', sel.name, () => toggleTask(sel)), ...(sel.group === 'done' ? [] : [playBtn(sel)]), el('h2', '', sel.name));
+  $('note').value = sel.note;
+  for (const k of ['due', 'remind', 'repeat']) $(k).value = sel[k];
+  $('dueRow').className = sel.group !== 'done' && sel.due && sel.due <= TODAY ? 'due' : '';
+  $('planHint').textContent = sel.group === 'done' ? '' : sel.repeat ? '完成后自动排到 ' + dayName(nextDue(sel.due, sel.repeat)) : '';
+  $('toms').replaceChildren(...icons(list, 16));
+  $('tomText').textContent = list.length ? `${fulls(list)} 轮完整，${time(minutes(list))}` : '还没专注过';
+  const own = minutes(sel.toms), inSubs = minutes(list) - own;
+  $('tomSplit').textContent = inSubs ? `子任务 ${time(inSubs)}${own ? `，没分到子任务 ${time(own)}` : ''}` : '';
+  $('progress').textContent = real(sel) ? `已完成 ${count(sel, 'done')}/${real(sel)}` : '还没有，拆不拆都行';
+  $('subs').replaceChildren(...sel.subs.map(subRow));
+}
+
+function hand(s) {
+  handing = s;
+  $('path').textContent = sel.name + ' / ' + s.name;
+  $('brief').value = `请完成这个子任务：${s.name}\n\n它属于任务：${sel.name}${sel.note ? '\n目前做到：' + sel.note : ''}\n\n只做这一个子任务。做完后停下来，最后一句写清结果，或者需要我决定什么。`;
+  $('sheet').showModal();
+}
+$('sheet').querySelector('form').onsubmit = (e) => {
+  const how = e.submitter.value;
+  if (how === 'send') Object.assign(handing, { st: 'run', who: document.querySelector('[name=who]:checked').value, line: '刚开始' });
+  if (how === 'queue') Object.assign(handing, { st: 'queue', who: '', line: '目录 ' + $('dir').value });
+  render();
+};
+$('note').oninput = (e) => { sel.note = e.target.value; };
+$('due').onchange = (e) => { sel.due = e.target.value; if (!sel.due) sel.repeat = ''; render(); };
+$('remind').onchange = (e) => { sel.remind = e.target.value; render(); };
+$('repeat').onchange = (e) => { sel.repeat = e.target.value; if (sel.repeat && !sel.due) sel.due = TODAY; render(); }; // 重复要有起点
+document.querySelectorAll('[data-i]').forEach((x) => { x.style.display = 'grid'; x.append(svg(x.dataset.i, 15, 'fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"')); });
+$('theme').onclick = () => {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  document.documentElement.dataset.theme = dark ? 'light' : 'dark';
+  $('theme').textContent = dark ? '看深色' : '看浅色';
+};
+$('openPanel').onclick = () => $('panel').scrollIntoView();
+document.querySelectorAll('[data-term]').forEach((b) => { b.onclick = openTerm; });
+function onAdd(form, add) {
+  $(form).onsubmit = (e) => {
+    e.preventDefault();
+    const input = e.target.querySelector('input'), name = input.value.trim();
+    if (!name) return;
+    input.value = '';
+    add(name);
+    render();
+  };
+}
+onAdd('newTask', (name) => { sel = task(name, view === 'later' ? 'later' : 'now', '', ''); if (view === 'today') sel.due = TODAY; else if (view !== 'later') view = 'now'; tasks.push(sel); });
+onAdd('newSub', (name) => sel.subs.push(sub(name, 'todo')));
+render();
+$('popToms').append(...icons(tasks[0].subs[1].toms, 14));
+</script>
+</body>
+</html>

@@ -3,12 +3,20 @@ import Foundation
 
 /// 顺着父进程往上看：是人在跟这个 Agent 说话，还是另一个 Agent 派它干活。
 public struct Lineage {
-    public struct Step { public let path: String; public let args: [String]; public let env: Set<String> }
+    public struct Step { public let path: String; public let args: [String]; public let env: Set<String>; let marks: [String: String] }
     public let steps: [Step]
     /// 当前命令自己继承到的环境变量名字
     let inherited: Set<String>
 
     static let known: Set<String> = ["claude", "codex", "gemini", "opencode", "pi", "dsh", "cursor-agent"]
+
+    /// 只有这两个环境变量会读值：Juggle 自己的暗号，和 Rex 的终端编号
+    static let readable = ["JUGGLE_HAND", "REX_BLOCK"]
+
+    /// 有的 Agent 不把环境变量传给 hook，就从离得最近的上级进程里找
+    public func mark(_ name: String) -> String? {
+        ProcessInfo.processInfo.environment[name] ?? steps.lazy.compactMap { $0.marks[name] }.first
+    }
 
     /// 从当前进程的上级开始；也可以指定从哪个进程看起
     public init(from start: pid_t? = nil) {
@@ -16,10 +24,10 @@ public struct Lineage {
         var out: [Step] = []
         var pid = start ?? getppid()
         while pid > 1 && out.count < 40 {
-            let (args, env) = Self.launch(pid)
+            let (args, env, marks) = Self.launch(pid)
             // 程序启动后被升级替换过的话，系统查不到路径，用启动参数里的那个
             let path = Self.path(pid)
-            out.append(Step(path: path.isEmpty ? args.first ?? "" : path, args: args, env: env))
+            out.append(Step(path: path.isEmpty ? args.first ?? "" : path, args: args, env: env, marks: marks))
             pid = Self.parent(pid)
         }
         steps = out
@@ -80,28 +88,31 @@ public struct Lineage {
         return proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : ""
     }
 
-    /// 启动参数，和环境变量的名字（不读值）
-    static func launch(_ pid: pid_t) -> (args: [String], env: Set<String>) {
+    /// 启动参数，和环境变量的名字（除了 readable 里的，不读值）
+    static func launch(_ pid: pid_t) -> (args: [String], env: Set<String>, marks: [String: String]) {
         var mib = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
-        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return ([], []) }
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return ([], [], [:]) }
         var buf = [UInt8](repeating: 0, count: size)
-        guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0, size > 4 else { return ([], []) }
+        guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0, size > 4 else { return ([], [], [:]) }
         let argc = Int(buf.withUnsafeBytes { $0.load(as: Int32.self) })
         var i = 4
         while i < size && buf[i] != 0 { i += 1 } // 可执行文件路径
         while i < size && buf[i] == 0 { i += 1 }
         var out: [String] = []
         var env: Set<String> = []
+        var marks: [String: String] = [:]
         while i < size {
             let end = buf[i..<size].firstIndex(of: 0) ?? size
             if out.count < argc {
                 out.append(String(decoding: buf[i..<end], as: UTF8.self))
             } else if let eq = buf[i..<end].firstIndex(of: UInt8(ascii: "=")) {
-                env.insert(String(decoding: buf[i..<eq], as: UTF8.self))
+                let name = String(decoding: buf[i..<eq], as: UTF8.self)
+                env.insert(name)
+                if readable.contains(name) { marks[name] = String(decoding: buf[(eq + 1)..<end], as: UTF8.self) }
             }
             i = end + 1
         }
-        return (out, env)
+        return (out, env, marks)
     }
 }

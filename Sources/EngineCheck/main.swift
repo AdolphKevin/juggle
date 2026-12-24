@@ -179,7 +179,7 @@ scene("稍后做与存取") {
     check("存盘再读回来完全一致", back == e.state)
 }
 
-scene("Agent：切换、顺带看过、挂返回") {
+scene("Agent：切换、挂返回") {
     let (e, flow, kb, metrics) = fresh()
     e.claim(dir: "/w/sop-board", to: flow); e.claim(dir: "/w/kb", to: kb); e.claim(dir: "/w/m", to: metrics)
     func said(_ s: String, _ d: String, _ m: Double) { e.agentSaid(session: s, agent: "claude", dir: d, at: at(m)) }
@@ -188,11 +188,12 @@ scene("Agent：切换、顺带看过、挂返回") {
     said("k", "/w/kb", 1); stop("k", "/w/kb", 3, "两个方案写好了，等你选")
     check("它停了，就是等你，带着最后一句", e.status(kb) == .waiting(since: at(3), text: "两个方案写好了，等你选"))
     said("f", "/w/sop-board", 4)
-    check("当前专注在等你，去别处说一句：顺带看过，当前专注不变", e.main?.id == kb && e.tail == nil && e.unseen(e.item(flow)!) == 0)
+    check("去别处发第一条就换过去，在等你的那件挂返回", e.main?.id == flow && e.tail?.id == kb && e.unseen(e.item(flow)!) == 0)
+    check("时间从那一刻起记给新的", e.toms(e.item(kb)!, now: at(5)).map { $0.seconds } == [240] && e.toms(e.item(flow)!, now: at(5)).map { $0.seconds } == [60])
     said("m", "/w/m", 5)
-    check("再去另一件说一句，还是顺带看过", e.main?.id == kb)
+    check("再去第三件，也是一条就换，返回仍指着在等你的那件", e.main?.id == metrics && e.tail?.id == kb)
     said("m", "/w/m", 6)
-    check("跟它连着说两句：换过去，原来那件挂返回", e.main?.id == metrics && e.tail?.id == kb)
+    check("在同一件里接着说，不变", e.main?.id == metrics && e.tail?.id == kb)
     stop("k", "/w/kb", 6.5); stop("f", "/w/sop-board", 7)
     check("别的 Agent 停下，不会抢走当前专注", e.main?.id == metrics && e.tail?.id == kb)
     said("k", "/w/kb", 8)
@@ -212,8 +213,8 @@ scene("Agent：没有 Agent 的当前专注、插入任务、补录") {
     e.claim(dir: "/w/f", to: flow)
     e.chooseMain(kb); e.startClock(now: t0)
     e.agentSaid(session: "f", agent: "codex", dir: "/w/f", at: at(-5))
-    check("开始前的动静不改当前专注", e.main?.id == kb && e.state.glancedID == nil)
-    e.agentSaid(session: "f", agent: "codex", dir: "/w/f", at: at(1)); e.agentSaid(session: "f", agent: "codex", dir: "/w/f", at: at(2))
+    check("开始前的动静不改当前专注", e.main?.id == kb && e.tail == nil)
+    e.agentSaid(session: "f", agent: "codex", dir: "/w/f", at: at(1))
     check("从手写的事离开，也挂返回", e.main?.id == flow && e.tail?.id == kb)
     e.chooseMain(kb); e.doNow("整理设计")
     e.agentSaid(session: "f", agent: "codex", dir: "/w/f", at: at(3)); e.agentSaid(session: "f", agent: "codex", dir: "/w/f", at: at(4))
@@ -329,6 +330,119 @@ scene("一件事里有几个 Agent") {
     e.agentStopped(session: "A", agent: "c", dir: "/w/m", text: "", at: at(6)); e.agentStopped(session: "B", agent: "c", dir: "/w/m", text: "", at: at(7))
     e.glance(metrics, at: at(8))
     check("点看过了，整件事都清掉", e.status(metrics) == nil)
+}
+
+scene("番茄钟记在谁身上") {
+    let (e, _, kb, metrics) = fresh()
+    let a = e.addSub(metrics, "整理清单")!, b = e.addSub(metrics, "补测试")!
+    func sec(_ id: UUID, _ m: Double) -> [Int] { e.toms(e.task(id)!, now: at(m)).map { Int($0.seconds / 60) } }
+    func sub(_ id: UUID, _ m: Double) -> [Int] { e.toms(e.task(metrics)!.subs.first { $0.id == id }!, now: at(m)).map { Int($0.seconds / 60) } }
+    e.play(metrics, sub: a, at: t0)
+    check("点子任务的播放，就开始专注它", e.state.phase == .running && e.main?.id == metrics && e.mainSub?.id == a)
+    check("正在走的也算，填到四成", sub(a, 10) == [10] && e.dials(e.task(metrics)!, now: at(10)).map(\.part) == [0.4] && e.dials(e.task(metrics)!, now: at(10))[0].live)
+    e.play(metrics, sub: b, at: at(10))
+    check("同一轮换子任务：各记各的，任务上还是一个番茄钟，计时不停", e.state.end == at(25) && sub(a, 25) == [10] && sub(b, 25) == [15] && sec(metrics, 25) == [25])
+    _ = tick(e, 25)
+    check("合起来刚好完整一轮", e.dials(e.task(metrics)!, now: at(25)).map(\.part) == [1] && e.fullToday(at(25)) == 1)
+    check("到点后继续做，填满就不再长，时间照记", e.dials(e.task(metrics)!, now: at(35)).count == 1 && sec(metrics, 35) == [35])
+    _ = pass(e, 25.5, 50)
+    check("再做满一轮才多一个", e.dials(e.task(metrics)!, now: at(50)).map(\.part) == [1, 1] && e.fullToday(at(50)) == 2)
+    e.stop(at: at(52))
+    check("到点后点结束就去休息，之后不再累计", e.state.phase == .resting && sec(metrics, 60) == [52])
+    check("下一轮默认接着做刚才的子任务", e.next?.id == metrics && e.nextSub?.id == b)
+    e.play(kb, at: at(60)); e.play(metrics, at: at(70)); e.stop(at: at(75))
+    check("换任务各记各的；没指定子任务就记在任务上", sec(kb, 80) == [10] && e.task(metrics)!.toms.map { Int($0.seconds / 60) } == [5] && sec(metrics, 80) == [52, 5])
+    e.play(kb, at: at(90)); e.stop(at: at(90.5))
+    check("不到一分钟不画", e.dials(e.task(kb)!, now: at(91)).count == 1)
+    e.play(metrics, sub: a, at: at(100)); e.setSub(metrics, a, done: true, at: at(105))
+    check("完成手上的子任务：时间记给它，接着专注整个任务", e.state.phase == .running && e.main?.id == metrics && e.mainSub == nil && sub(a, 110) == [10, 5])
+    e.removeSub(metrics, b, at: at(106))
+    check("删掉子任务，专注过的时间留在任务上", e.task(metrics)!.subs.count == 1 && sec(metrics, 106)[0] == 52)
+    e.removeItem(metrics, at: at(110))
+    check("完成任务时，正在走的时间也记进去", e.state.done.last!.item.toms.reduce(0) { $0 + $1.seconds } == (42 + 5 + 5) * 60)
+    e.undoRemove(at: at(112)); check("撤销后接着算", sec(metrics, 115).last == 10 + 3)
+}
+
+scene("番茄钟：插入任务、合盖、提前结束") {
+    let (e, _, kb, _) = fresh()
+    func sec(_ it: Item, _ m: Double) -> Int { Int(e.toms(it, now: at(m)).reduce(0) { $0 + $1.seconds } / 60) }
+    e.play(kb, at: t0); e.doNow("整理设计", at: at(5)); e.returnToMain(at: at(12)); e.stop(at: at(20))
+    check("插入任务的时间记给它，不算当前专注的", sec(e.item(kb)!, 30) == 13 && sec(e.state.done[0].item, 30) == 7)
+    check("总时长还是一整段", e.focusToday(at(30)) == 20 * 60)
+    let (g, _, k2, _) = fresh(); g.play(k2, at: t0); g.doNow("回邮件", at: at(5)); g.insertionToLater(at: at(9))
+    check("改成稍后做，时间跟着走", g.state.later[0].toms.map { $0.seconds } == [240])
+    let (h, _, k3, _) = fresh(); h.play(k3, at: t0); _ = tick(h, 145)
+    check("合盖睡着的不算", h.toms(h.item(k3)!, now: at(146)).map { Int($0.seconds / 60) } == [26])
+}
+
+scene("日期与重复") {
+    func next(_ d: String, _ r: Repeat, _ day: Int? = nil) -> String { Engine.nextDue(d, r, monthDay: day, now: Engine.dayDate("2026-12-24")!) }
+    check("每天、每周从今天之后算", next("2026-12-20", .day) == "2026-12-25" && next("2026-12-01", .week) == "2026-12-29")
+    check("每个工作日跳过周末", next("2026-12-25", .work) == "2026-12-28")
+    check("31 号遇到小月落在月底", next("2027-01-31", .month) == "2027-02-28")
+    check("之后的大月还是 31 号", next("2027-02-28", .month, 31) == "2027-03-31")
+    let (e, _, kb, _) = fresh(); let now = Engine.dayDate("2026-12-24")!
+    e.setRepeat(kb, .month, now: now)
+    check("没定日期就选重复，从今天算起", e.task(kb)?.due == "2026-12-24")
+    e.setRemind(kb, now.addingTimeInterval(3600)); let s = e.addSub(kb, "列出来")!; e.addSub(kb, "写成文档", suggestedBy: "claude")
+    e.setSub(kb, s, done: true, at: now); e.removeItem(kb, at: now)
+    let n = e.state.later.last
+    check("完成后排好下一次，子任务从头来，没加入的建议不带", n?.due == "2027-01-24" && n?.subs.map(\.name) == ["列出来"] && n?.subs[0].done == false && n?.toms == [] && n?.repeats == .month)
+    check("提醒跟着挪", n?.remind.map(Engine.day) == "2027-01-24")
+    e.undoRemove(at: now)
+    check("撤销时，另起的下一次也撤掉", e.state.later.isEmpty && e.task(kb)?.subs[0].done == true)
+    e.removeItem(kb, at: now); e.reopen(kb)
+    check("从已完成放回来也一样", e.state.later.isEmpty && e.item(kb) != nil)
+    e.setDue(kb, nil); check("清掉日期，重复也清掉", e.task(kb)?.repeats == nil)
+}
+
+scene("提醒") {
+    let (e, _, kb, metrics) = fresh()
+    e.setRemind(metrics, at(10)); e.addLater("回电话"); e.setRemind(e.state.later[0].id, at(12))
+    check("没到点不提醒", e.takeReminders(at(9)).isEmpty)
+    e.play(kb, at: at(9))
+    check("专注时到点只攒着", e.takeReminders(at(13)).isEmpty && e.heldReminders(at(13)) == 2)
+    _ = tick(e, 34)
+    check("到点后还没结束，也不打断", e.takeReminders(at(35)).isEmpty)
+    e.stop(at: at(36))
+    check("这一轮结束才一起给，稍后做的也提醒", e.takeReminders(at(36)).count == 2 && e.ringing.count == 2 && e.takeReminders(at(37)).isEmpty)
+    e.hush(metrics); check("点了知道了就收起", e.ringing.map(\.name) == ["回电话"])
+    e.setRemind(metrics, at(50)); check("改了时间会再提醒", e.takeReminders(at(51)).map(\.id) == [metrics])
+}
+
+scene("交给 Agent") {
+    let (e, _, kb, metrics) = fresh()
+    let a = e.addSub(metrics, "整理清单")!, b = e.addSub(metrics, "补测试")!
+    func st(_ id: UUID) -> SubStatus { e.status(of: e.task(metrics)!.subs.first { $0.id == id }!) }
+    e.play(kb, at: t0)
+    let token = e.hand(metrics, a, to: "claude", at: at(1))!
+    check("刚派出去：正在打开", st(a) == .opening(agent: "claude"))
+    e.agentSaid(session: "s", agent: "claude", dir: "/w/any", at: at(2), hand: token)
+    check("报到后算 AI 处理中", { if case .running = st(a) { return true } else { return false } }())
+    check("替你说的第一句不抢当前专注", e.main?.id == kb && e.tail == nil)
+    check("归到对应任务，不列在没归属的对话里", e.owner(session: "s", dir: "/w/any") == metrics && e.unclaimed(at(3)).isEmpty)
+    e.agentStopped(session: "s", agent: "claude", dir: "/w/any", text: "要不要一起发", at: at(4), hand: token)
+    check("停下来：子任务和任务都是等你处理，不会自己完成", { if case .waiting(let t) = st(a) { return t.text == "要不要一起发" } else { return false } }()
+        && e.status(metrics) == .waiting(since: at(4), text: "要不要一起发") && !e.task(metrics)!.subs[0].done)
+    e.agentSaid(session: "s", agent: "claude", dir: "/w/any", at: at(5), hand: token)
+    check("之后你自己去说话，专注换到这个子任务", e.main?.id == metrics && e.mainSub?.id == a)
+    e.agentStopped(session: "s", agent: "claude", dir: "/w/any", text: "好了", at: at(7)); e.setSub(metrics, a, done: true, at: at(8))
+    check("你勾了完成，就不再等你", st(a) == .done && e.status(metrics) == nil)
+    let t2 = e.hand(metrics, b, to: "codex", at: at(9))!; e.release(metrics, b)
+    e.agentSaid(session: "x", agent: "codex", dir: "/w/none", at: at(10), hand: t2)
+    check("收回之后，迟到的对话不再认领", st(b) == .todo)
+    e.queue(metrics, b, dir: "/w/m")
+    check("放着等它来取", st(b) == .queued(dir: "/w/m"))
+    check("领走一次", e.took(b, session: "y", agent: "claude", dir: "/w/m", at: at(11)) && { if case .running = st(b) { return true } else { return false } }())
+    check("第二个来领就没有了", !e.took(b, session: "z", agent: "claude", dir: "/w/m", at: at(12)))
+    e.suggest(b, "画关系图", agent: "claude"); e.suggest(b, "画关系图", agent: "claude")
+    let g = e.task(metrics)!.subs.last!
+    check("Agent 只能建议，同名不重复", e.task(metrics)!.subs.count == 3 && e.status(of: g) == .suggested(by: "claude"))
+    e.acceptSub(metrics, g.id); check("你点加入才算", st(g.id) == .todo)
+    e.addLater("以后的"); let l = e.state.later[0].id, ls = e.addSub(l, "先查")!
+    check("稍后做的派出去，就进了进行中", e.hand(l, ls, to: "claude", at: at(13)) != nil && e.item(l) != nil && e.state.later.isEmpty)
+    let back = try! JSONDecoder().decode(State.self, from: JSONEncoder().encode(e.state))
+    check("存盘再读回来完全一致", back == e.state)
 }
 
 scene("旧数据") {

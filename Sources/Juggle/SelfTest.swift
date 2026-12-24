@@ -2,6 +2,7 @@
 import AppKit
 import Carbon.HIToolbox
 import JuggleCore
+import JuggleHooks
 import JuggleSound
 
 /// 在应用内部按真实路径点按钮、敲键盘，并给自己的窗口截图。只编入自检构建。
@@ -17,8 +18,14 @@ enum SelfTest {
         Task { @MainActor in
             await pause(1.2)
             // 两段互不依赖，各用各的数据，可以同时跑
-            if ProcessInfo.processInfo.environment["JG_PART"] == "timeup" {
+            if ProcessInfo.processInfo.environment["JG_PART"] == "look" { // 只看专注时的小窗，不拿键盘
+                d.showClock(auto: true); await pause(0.6)
+                check("专注时小窗列着全部进行中的任务", ["flowboard", "kb-unanswered", "metrics"].allSatisfy { Probe.frame("pop.glance." + $0) != nil })
+                shot(d.clockPanel, "40-look")
+            } else if ProcessInfo.processInfo.environment["JG_PART"] == "timeup" {
                 await timeUp(d)
+            } else if ProcessInfo.processInfo.environment["JG_PART"] == "panel" {
+                await panel(d)
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "agents" {
                 await feedback(d) { d.statusItem.button!.title.trimmed }
             } else {
@@ -118,16 +125,16 @@ enum SelfTest {
         check("metrics 4 轮没看，排最前", names().first == "metrics" && m.engine.unseen(m.engine.sortedItems[0]) == 4, "\(names())")
         shot(d.clockPanel, "06-ended")
 
-        await clickRow(names().firstIndex(of: "flowboard")!, of: names().count, x: glanceX, d.clockPanel)
+        await tap("pop.glance.flowboard", d.clockPanel)
         check("没焦点时第一次点击就生效：flowboard 看过了", m.state.items.first { $0.name == "flowboard" }.map(m.engine.unseen) == 0)
-        await clickRow(0, of: names().count, x: mainX, d.clockPanel)
+        await tap("pop.focus.metrics", d.clockPanel)
         check("选 metrics 当下一轮专注", m.engine.next?.name == "metrics", m.engine.next?.name ?? "nil")
         await clickField(0, d.clockPanel)
         check("点输入框时才拿键盘", d.clockPanel.isKeyWindow)
         selectAll(d.clockPanel); type("数据量已确认，等评审", d.clockPanel); await pause(0.2)
         check("边写边存", m.engine.main?.note == "数据量已确认，等评审", m.engine.main?.note ?? "nil")
         shot(d.clockPanel, "07-chosen")
-        await clickFooter(x: 330, d.clockPanel)
+        await tap("pop.rest", d.clockPanel)
         check("点结束并休息，小窗收起", m.state.phase == .resting && !d.clockPanel.isVisible, "\(m.state.phase)")
         check("菜单栏显示休息", ["休息 05:00", "休息 04:59"].contains(bar()), bar())
 
@@ -135,25 +142,35 @@ enum SelfTest {
         fastForward(m, 301); await pause(0.5)
         check("小窗落下，等人按开始", d.clockPanel.isVisible && m.state.phase == .ready && bar() == "开始 metrics", bar())
         shot(d.clockPanel, "08-ready")
-        await clickFooter(x: 338, d.clockPanel)
+        await tap("pop.start", d.clockPanel)
         check("按一下就开始，当前专注 metrics", m.state.phase == .running && barIs(24...25, "metrics"), bar())
 
         print("进行时换当前专注、加一件、结束一件")
         d.toggleClock(); await pause(0.4)
         shot(d.clockPanel, "09-running")
         let end = m.state.end
-        let flowRow = names().firstIndex(of: "flowboard") ?? 0
-        await clickRow(flowRow, of: names().count, x: mainX, d.clockPanel)
+        check("专注时小窗仍列着其余任务，可以点看过了", ["pop.glance.flowboard", "pop.glance.kb-unanswered"].allSatisfy { Probe.frame($0) != nil })
+        shot(d.clockPanel, "09-running-list")
+        await tap("pop.tasks", d.clockPanel)
+        guard let w = d.tasksWindow, w.isVisible else { check("点任务面板，打开面板", false); return }
+        check("点任务面板，打开面板，小窗收起", !d.clockPanel.isVisible)
+        await pause(0.4)
+        shot(w, "09-panel")
+        await tap("play.flowboard", w)
         check("当场换当前专注，计时不停", m.engine.main?.name == "flowboard" && m.state.end == end, m.engine.main?.name ?? "nil")
-        await clickField(1, d.clockPanel)
-        type("登录页", d.clockPanel); await pause(0.1)
-        key(kVK_Return, "\r", d.clockPanel); await pause(0.35)
+        await tap("newTask", w)
+        type("登录页", w); await pause(0.1)
+        key(kVK_Return, "\r", w); await pause(0.35)
         check("进行中多了一件", names().contains("登录页"), "\(names())")
-        m.act { $0.removeItem(m.state.items.last!.id) }; await pause(0.4)
+        await tap("check.登录页", w)
+        check("勾一下就完成", !names().contains("登录页") && m.engine.doneToday(Date()).contains { $0.item.name == "登录页" }, "\(names())")
+        w.close()
+        m.act { $0.endEarly(now: Date()) }; d.toggleClock(); await pause(0.4)
         shot(d.clockPanel, "10-removed")
-        await click(at: CGPoint(x: 365, y: fields(d.clockPanel).last!.midY + 34), d.clockPanel)
+        await tap("pop.undo", d.clockPanel)
         check("结束后能撤销", names().contains("登录页"), "\(names())")
-        await clickFooter(x: 262, d.clockPanel)
+        m.act { e in e.play(e.state.items.first { $0.name == "flowboard" }!.id) }; await pause(0.4)
+        await tap("pop.early", d.clockPanel)
         check("提前结束，回到选下一件", m.state.phase == .between && bar() == "选择任务", bar())
         key(kVK_Escape, "\u{1b}", d.clockPanel); await pause(0.2)
         check("Esc 收起小窗", !d.clockPanel.isVisible)
@@ -174,10 +191,10 @@ enum SelfTest {
         await knock("UserPromptSubmit", "k1", "/w/kb-unanswered")
         await knock("Stop", "k1", "/w/kb-unanswered", "查完了。\n\n**两个方案**写好了，等你选")
         await knock("UserPromptSubmit", "m1", "/w/feature-1204-metrics")
-        check("当前专注在等你，去 metrics 说一句：还是当前专注", barIs(24...25, "kb-unanswered"), bar())
+        check("当前专注在等你，去 metrics 发第一条就换过去，后面挂着要返回的那件", barIs(24...25, "metrics ↩ kb-unanswered"), bar())
         let quiet = !d.clockPanel.isVisible && d.returnPanel == nil && d.capturePanel == nil
         await knock("UserPromptSubmit", "m1", "/w/feature-1204-metrics")
-        check("再说一句：换过去，后面挂着要返回的那件", barIs(24...25, "metrics ↩ kb-unanswered"), bar())
+        check("接着再发一条，不变", barIs(24...25, "metrics ↩ kb-unanswered"), bar())
         check("全程不弹窗", quiet && !d.clockPanel.isVisible)
         shot(d.statusItem.button!.window!, "11-bar-tail")
         await knock("UserPromptSubmit", "s1", "/w/sop-board")
@@ -211,7 +228,7 @@ enum SelfTest {
         await pause(2.1)
         check("超出的时间一秒一秒往上走", (2...4).contains(Int(bar().dropFirst(8).prefix(2)) ?? 0), bar())
         shot(d.clockPanel, "18-overtime")
-        await clickFooter(x: 330, d.clockPanel)
+        await tap("pop.rest", d.clockPanel)
         check("点结束并休息：马上开始休息，小窗收起", m.state.phase == .resting && bar().hasPrefix("休息 00:0") && !d.clockPanel.isVisible, bar())
         let first = Chime.playing
         let rested = await wait(9) { m.state.phase == .ready }
@@ -222,9 +239,9 @@ enum SelfTest {
         check("铃响完就停，之后不再出声", Chime.playing?.isPlaying == false && m.state.phase == .ready)
 
         print("设置：时间到之后自动结束")
-        check("右键菜单只剩设置和退出", d.makeMenu().items.map(\.title) == ["设置…", "", "退出 Juggle"], "\(d.makeMenu().items.map(\.title))")
+        check("右键菜单只有任务面板、设置和退出", d.makeMenu().items.map(\.title) == ["任务面板", "设置…", "", "退出 Juggle"], "\(d.makeMenu().items.map(\.title))")
         d.showClock(auto: true); await pause(0.4)
-        await click(at: CGPoint(x: 23, y: 25), d.clockPanel)
+        await tap("pop.settings", d.clockPanel)
         guard let w = d.settingsWindow, w.isVisible else { check("点齿轮打开设置窗口", false); return }
         check("点齿轮打开设置窗口，小窗收起", !d.clockPanel.isVisible)
         await pause(0.4)
@@ -342,7 +359,12 @@ enum SelfTest {
         check("没归属的地方：只列出来，不新建也不计时", m.state.phase == .between && m.engine.unclaimed(Date()).first?.dir == "/w/postcard")
         d.showClock(auto: true); await pause(0.4) // 不拿键盘，免得和另一段抢
         shot(d.clockPanel, "14-stray-no-title")
-        await clickStray(d.clockPanel)
+        await tap("pop.tasks", d.clockPanel)
+        guard let w = d.tasksWindow else { check("打开任务面板", false); return }
+        await pause(0.4)
+        await tap("section.stray", w)
+        shot(w, "14-panel-stray")
+        await tap("promote.postcard", w)
         check("点“加入进行中”，马上开始专注它，暂用目录名", m.state.phase == .running && bar().hasSuffix("  postcard"), bar())
         await knock("Stop", "t1", "/w/postcard", "好了", log: log.path)
         try! Data((#"{"type":"user"}"# + "\n" + #"{"type":"ai-title","aiTitle":"postcard 首页改成两栏的方案与风险评估","sessionId":"t1"}"# + "\n").utf8).write(to: log)
@@ -356,16 +378,112 @@ enum SelfTest {
         check("不再回到“还没归到任务的对话”", !m.engine.unclaimed(Date()).contains { $0.dir == "/w/postcard" })
         d.hideClock(); await pause(0.2); d.showClock(auto: true); await pause(0.4)
         shot(d.clockPanel, "16-today")
-        await clickToday(d.clockPanel)
-        shot(d.clockPanel, "17-done-list")
-        await clickReopen(d.clockPanel)
+        await tap("section.done", w)
+        shot(w, "17-done-list")
+        await tap("check.postcard 首页改成两栏", w)
         check("从今天已完成里放回进行中", m.engine.item(id) != nil && m.engine.doneToday(Date()).isEmpty)
         m.act { $0.endEarly(now: Date()) }
-        d.hideClock()
+        d.hideClock(); w.close()
 
         print("没点开始，直接去 Agent 里说话")
         await knock("UserPromptSubmit", "k1", "/w/kb-unanswered")
         check("自动开始专注那件", m.state.phase == .running && bar().hasSuffix("  kb-unanswered") && !d.clockPanel.isVisible, bar())
+    }
+
+    /// 任务面板：子任务、番茄钟、日期、交给 Agent、Agent 自己来取
+    static func panel(_ d: AppDelegate) async {
+        let m = d.model, home = ProcessInfo.processInfo.environment["JUGGLE_HOME"]!
+        let bar = { d.statusItem.button!.title.trimmed }
+        func metrics() -> Item { m.engine.open.first { $0.name == "metrics" }! }
+        func sub(_ n: String) -> Sub? { metrics().subs.first { $0.name == n } }
+        func status(_ n: String) -> SubStatus? { sub(n).map { m.engine.status(of: $0) } }
+        func until(_ s: Double, _ ok: () -> Bool) async -> Bool {
+            for _ in 0..<Int(s * 10) { if ok() { return true }; await pause(0.1) }
+            return ok()
+        }
+        d.openTasks(); await pause(0.6)
+        guard let w = d.tasksWindow else { check("打开任务面板", false); return }
+
+        check("面板拿到键盘", w.isKeyWindow)
+        shot(w, "30-panel")
+        print("几轮没看")
+        check("最久没看的排最前", (Probe.frame("play.metrics")?.minY ?? 0) > (Probe.frame("play.flowboard")?.minY ?? .infinity) && m.engine.unseen(metrics()) == 3)
+        await tap("glance.metrics", w)
+        check("面板里也能点看过了", m.engine.unseen(metrics()) == 0)
+
+        print("子任务")
+        await tap("play.metrics", w)
+        check("点播放，换成专注 metrics", m.engine.main?.name == "metrics" && bar().hasSuffix("  metrics"), bar())
+        for name in ["整理发版清单", "补测试"] {
+            await tap("newSub", w)
+            type(name, w); await pause(0.1); key(kVK_Return, "\r", w); await pause(0.3)
+        }
+        check("加了两个子任务", metrics().subs.map(\.name) == ["整理发版清单", "补测试"], "\(metrics().subs.map(\.name))")
+        await tap("subplay.补测试", w)
+        check("专注到子任务，菜单栏写子任务名", m.engine.mainSub?.name == "补测试" && bar().hasSuffix("  补测试"), bar())
+        await tap("subcheck.补测试", w)
+        check("勾掉它：接着专注整个任务，任务没跟着完成", sub("补测试")?.done == true && m.state.phase == .running && bar().hasSuffix("  metrics") && m.engine.item(metrics().id) != nil, bar())
+
+        print("放着等 Agent 来取")
+        let repo = URL(fileURLWithPath: home).appendingPathComponent("repo").path
+        try! FileManager.default.createDirectory(atPath: repo + "/.git", withIntermediateDirectories: true)
+        m.act { $0.claim(dir: repo, to: metrics().id) }; await pause(0.3)
+        await tap("hand.整理发版清单", w); await pause(0.5)
+        guard let sheet = w.attachedSheet else { check("弹出交给 Agent", false); return }
+        shot(sheet, "31-handoff")
+        await tap("sheet.queue", sheet); await pause(0.6)
+        check("显示等 Agent 来取", status("整理发版清单") == .queued(dir: repo), "\(String(describing: status("整理发版清单")))")
+        let listed = cli(["tasks", "--dir", repo])
+        check("命令行里看得到，别的目录看不到", listed.contains("metrics / 整理发版清单") && !cli(["tasks", "--dir", "/w/other"]).contains("metrics"), listed)
+        let code = String(listed.prefix(4))
+        let got = cli(["take", code, "--session", "p1", "--agent", "claude"])
+        check("领到了交代的话", got.contains("请完成这个子任务：整理发版清单") && got.contains("只差整理上线说明"), got)
+        check("第二个来领，说已经没有了", cli(["take", code, "--session", "p2"]).contains("可能已经被领走"))
+        check("变成 AI 处理中", await until(3) { if case .running = status("整理发版清单") { return true } else { return false } })
+        _ = cli(["suggest", code, "补一张关系图"])
+        check("建议的先不算子任务", await until(3) { status("补一张关系图") == .suggested(by: "claude") })
+        await pause(0.4); shot(w, "32-panel-agent")
+        await tap("accept.补一张关系图", w)
+        check("点加入才算", status("补一张关系图") == .todo)
+        await knock("Stop", "p1", repo, "清单列好了，要不要一起发")
+        check("停下来就是等你处理，不会自己完成", { if case .waiting(let t) = status("整理发版清单") { return t.text == "清单列好了，要不要一起发" } else { return false } }())
+
+        print("现在打开对话")
+        let main = m.engine.main?.name
+        try? AgentTarget.all.first { $0.id == "claude" }!.install()
+        await tap("hand.补一张关系图", w); await pause(0.5)
+        guard let sheet2 = w.attachedSheet else { check("弹出交给 Agent", false); return }
+        await tap("sheet.send", sheet2)
+        check("对话自己来报到，变成 AI 处理中", await until(10) { if case .running = status("补一张关系图") { return true } else { return false } }, "\(String(describing: status("补一张关系图")))")
+        let args = (try? String(contentsOfFile: home + "/claude-args", encoding: .utf8)) ?? ""
+        check("在选的目录里打开，带上单独的 worktree 和交代的话", args.hasPrefix(repo + "\n--worktree\njuggle-") && args.contains("\n--\n请完成这个子任务：补一张关系图"), args)
+        check("不抢当前专注，等着打开的那份用完就删", m.engine.main?.name == main && (try? FileManager.default.contentsOfDirectory(atPath: home + "/launch")) == [])
+
+        print("日期和提醒")
+        m.act { $0.setRepeat(metrics().id, .week); $0.setRemind(metrics().id, Date().addingTimeInterval(-1)) }; await pause(1.6)
+        check("专注时到点：不弹窗，菜单栏带一句", !d.clockPanel.isVisible && bar().hasSuffix(" · 有提醒"), bar())
+        shot(w, "33-panel-plan")
+        await tap("section.today", w); shot(w, "34-panel-today")
+        await tap("dock.stop", w); _ = await until(3) { d.clockPanel.isVisible }
+        check("这一轮结束才弹出来", d.clockPanel.isVisible && m.engine.ringing.map(\.name) == ["metrics"])
+        await pause(0.4); shot(d.clockPanel, "35-remind")
+        await tap("pop.hush.metrics", d.clockPanel)
+        check("点知道了就收起", m.engine.ringing.isEmpty)
+        await tap("check.metrics", w)
+        let next = m.state.later.first { $0.name == "metrics" }
+        check("完成后排好下一周的，子任务从头来", next?.due == Engine.day(Calendar.current.date(byAdding: .day, value: 7, to: Date())!) && next?.subs.count == 3 && next?.subs.contains { $0.done } == false, "\(String(describing: next?.due))")
+        w.close()
+    }
+
+    static func cli(_ args: [String]) -> String {
+        let p = Process(), pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["JG_TOOL"]!)
+        p.arguments = args
+        p.standardOutput = pipe; p.standardError = pipe
+        try! p.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// 像 Agent 那样执行 hook 命令
@@ -441,19 +559,11 @@ enum SelfTest {
         await click(at: CGPoint(x: f[i].minX + 20, y: f[i].midY), w)
     }
 
-    /// 第几行的按钮。行高 36，从“新增一件”那行往上数
-    static func clickRow(_ row: Int, of count: Int, x: CGFloat, _ w: NSWindow) async {
-        let add = fields(w).last!
-        await click(at: CGPoint(x: x, y: add.midY + 36 * CGFloat(count - row)), w)
+    /// 按名字点控件的正中间
+    static func tap(_ name: String, _ w: NSWindow) async {
+        guard let f = Probe.frame(name) else { check("找到 \(name)", false, "\(Probe.names)"); return }
+        await click(at: CGPoint(x: f.midX, y: f.midY), w)
     }
-    static let glanceX: CGFloat = 305, mainX: CGFloat = 363
-
-    // 从窗口底边往上：底部按钮 52，“今天”41（展开后每件加 32），再往上是“还没归到任务的对话”
-    static func clickToday(_ w: NSWindow) async { await click(at: CGPoint(x: 350, y: 72), w) }
-    static func clickReopen(_ w: NSWindow) async { await click(at: CGPoint(x: 345, y: 74), w) }
-    static func clickStray(_ w: NSWindow) async { await click(at: CGPoint(x: 295, y: 118), w) }
-
-    static func clickFooter(x: CGFloat, _ w: NSWindow) async { await click(at: CGPoint(x: x, y: 25), w) }
 
     // MARK: 截图（只截自己的窗口，不需要录屏权限）
 

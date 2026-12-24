@@ -1,7 +1,7 @@
 #!/bin/zsh
 # 接入命令检查：用假的 Agent 进程和临时配置，不碰真实配置与数据
 cd "${0:A:h}"
-unset ${(k)parameters[(I)CLAUDE*|CODEX*|PASEO*]} 2>/dev/null
+unset ${(k)parameters[(I)CLAUDE*|CODEX*|PASEO*|REX_BLOCK]} 2>/dev/null
 Z="$PWD/.build-check/debug/juggle-cli"
 T=$(mktemp -d); export JUGGLE_HOME="$T/home"; P=0; F=0
 ok() { if [[ "$2" == "$3" ]]; then P=$((P+1)); echo "  ✓ $1"; else F=$((F+1)); echo "  ✗ 失败：$1"; echo "     期望 $3"; echo "     实际 $2"; fi }
@@ -69,6 +69,50 @@ detached $Z said --dir /w/x --session q --agent my-tool --title 查账单 >/dev/
 IN='{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/w/kb","prompt":"一句私密的话","transcript_path":"/t/s1.jsonl"}' detached $T/bin/claude -- $Z hook claude
 ok "带上对话记录的位置，但不带你说的话" "$(cat $JUGGLE_HOME/inbox/*.json | python3 -c 'import json,sys; s=sys.stdin.read(); print(json.loads(s)["transcript"], "私密" in s)')" "/t/s1.jsonl False"; got >/dev/null
 OUT=$(IN=$SAID detached $T/bin/claude -- $Z hook claude); got >/dev/null; ok "hook 不往 Agent 里输出任何字" "$OUT" ""
+
+echo "从对话里取任务"
+mkdir -p $JUGGLE_HOME; cat > $JUGGLE_HOME/state.json <<'J'
+{"items":[{"id":"A0000000-0000-0000-0000-000000000001","name":"metrics","note":"口径已对齐","subs":[
+ {"id":"B1000000-0000-0000-0000-000000000001","name":"整理清单","queuedDir":"/w/kb"},
+ {"id":"B2000000-0000-0000-0000-000000000002","name":"没放出来的"},
+ {"id":"B3000000-0000-0000-0000-000000000003","name":"做完的","done":true,"queuedDir":"/w/kb"},
+ {"id":"B4000000-0000-0000-0000-000000000004","name":"还没加入的建议","suggestedBy":"claude","queuedDir":"/w/kb"}]}],"later":[]}
+J
+sub() { cat $JUGGLE_HOME/inbox/*.json 2>/dev/null | python3 -c 'import json,sys; s=sys.stdin.read(); d=json.loads(s) if s else {}; print(d.get("kind"), d.get("session"), str(d.get("sub"))[:4], d.get("text"))'; got >/dev/null }
+ok "只列放出来等人取的" "$(detached $Z tasks --dir /w/kb/src)" "b100  metrics / 整理清单"
+ok "别的项目看不到" "$(detached $Z tasks --dir /w/kb2)" "这个项目没有等着取的子任务。"
+ok "被别的 Agent 派来的不能领" "$(detached $T/bin/claude -- /bin/sh -c "$T/bin/codex -- $Z take b100 --session z; true") $(ls $JUGGLE_HOME/claims 2>/dev/null)" "只有人直接打开的对话才能领取。 "
+ok "认得出是哪个对话来领" "$(CLAUDE_CODE_SESSION_ID=c9 detached $T/bin/claude -- $Z take b100 | head -1) $(sub)" "已领取。 took c9 B100 "
+ok "领走后就不再列出，也领不到第二次" "$(detached $Z tasks --dir /w/kb) $(detached $Z take b100 --session y)" "这个项目没有等着取的子任务。 没有编号是 b100 的子任务，可能已经被领走或收回。"
+ok "没放出来的领不到" "$(detached $Z take b200 --session y)" "没有编号是 b200 的子任务，可能已经被领走或收回。"
+detached $Z suggest b100 "画关系图" >/dev/null; ok "领了之后可以提建议" "$(sub)" "suggested  B100 画关系图"
+rm -rf $JUGGLE_HOME/claims
+for i in {1..8}; do detached $Z take b100 --session r$i > $T/r$i & done; wait
+ok "八个同时来领，只有一个领到" "$(cat $T/r* | grep -c 已领取) $(ls $JUGGLE_HOME/inbox | grep -c json)" "1 1"; got >/dev/null
+IN=$SAID JUGGLE_HAND=tok REX_BLOCK=block:1 detached $T/bin/claude -- /usr/bin/env -u JUGGLE_HAND -u REX_BLOCK $Z hook claude
+ok "Agent 没把暗号传给 hook，也能从上级进程找到" "$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("hand"), d.get("block"))' < $(ls $JUGGLE_HOME/inbox/*.json))" "tok block:1"; got >/dev/null
+
+echo "在终端里打开对话"
+W=$(cd $T && pwd -P)/proj; mkdir -p $W $JUGGLE_HOME/launch $T/fake $T/zsh; git -C $W init -q; git -C $W -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
+for a in claude codex; do printf '#!/bin/sh\npwd; echo "$JUGGLE_HAND"; printf "%%s|" "$@"\n' > $T/fake/$a; chmod +x $T/fake/$a; done
+put() { python3 -c 'import json,sys; json.dump(dict(a.split("=",1) for a in sys.argv[2:]),open(sys.argv[1],"w"))' $JUGGLE_HOME/launch/$1.json "${@:2}" }
+one() { tr '\n' ' ' | sed 's/ *$//' }
+MSG=$'第一行 "引号" $HOME `x`\n第二行 '"'"'单引号'"'"
+put aaaa1111 agent=claude dir=$W hand=tok worktree=juggle-1 "prompt=$MSG"
+ok "Claude：目录、暗号、worktree 都对，多行和引号原样送到" "$(PATH=$T/fake:$PATH $Z start aaaa1111)" "$W"$'\ntok\n'"--worktree|juggle-1|--|$MSG|"
+ok "打开过就没有了" "$($Z start aaaa1111 2>&1 </dev/null) $(ls $JUGGLE_HOME/launch)" "没有等着打开的对话，可能已经打开过或收回了。 "
+put bbbb1111 agent=codex dir=$W hand=tok worktree=juggle-2 prompt=做
+ok "Codex：替它建好 worktree 再进去" "$(PATH=$T/fake:$PATH $Z start bbbb 2>/dev/null | grep -v 'HEAD is' | one) $(git -C $W-juggle-2 branch --show-current)" "$W-juggle-2 tok --|做| juggle-2"
+put cccc1111 agent=codex dir=$W resume=s9
+ok "接着原来的对话" "$(PATH=$T/fake:$PATH $Z start cccc | one)" "$W  resume|s9|"
+echo "PATH=$T/fake:/usr/bin:/bin" > $T/zsh/.zshrc
+put dddd1111 agent=claude dir=$W prompt=做
+ok "终端没读 shell 配置，也能找到 Agent" "$(PATH=/usr/bin:/bin SHELL=/bin/zsh ZDOTDIR=$T/zsh $Z start | one)" "$W  --|做|"
+put eeee1111 agent=没有这个 dir=$W prompt=做
+ok "打不开会说原因，还能再试" "$(SHELL=/bin/zsh ZDOTDIR=$T/zsh $Z start eeee 2>&1 </dev/null) $(ls $JUGGLE_HOME/launch)" "找不到 没有这个 命令，请先确认在终端里能直接运行它。 eeee1111.json"
+rm -f $JUGGLE_HOME/launch/*; put ffff1111 agent=claude dir=$W prompt=做
+for i in {1..8}; do PATH=$T/fake:$PATH $Z start ffff > $T/o$i 2>&1 </dev/null & done; wait
+ok "同时跑几次，只打开一个" "$(cat $T/o* | grep -c '做|')" "1"
 
 echo "安装与移除（临时配置）"
 export CLAUDE_CONFIG_DIR=$T/c CODEX_HOME=$T/x; mkdir -p $T/c $T/x

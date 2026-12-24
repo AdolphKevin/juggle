@@ -5,13 +5,14 @@ import JuggleCore
 import JuggleHooks
 import JuggleSound
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     let model = AppModel()
     private(set) var statusItem: NSStatusItem!
     private(set) var clockPanel: FloatingPanel!
     private(set) var capturePanel: FloatingPanel?
     private(set) var returnPanel: FloatingPanel?
     private(set) var settingsWindow: NSWindow?
+    private(set) var tasksWindow: NSWindow?
     private(set) var hotKey: HotKey!
     private var bag = Set<AnyCancellable>()
     private var clickMonitor: Any?
@@ -40,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clockPanel = FloatingPanel(ClockPanelView(
             model: model,
             openCapture: { [weak self] in self?.hideClock(); self?.openCapture() },
+            openTasks: { [weak self] in self?.openTasks() },
             openSettings: { [weak self] in self?.openSettings() },
             close: { [weak self] in self?.hideClock() }
         ))
@@ -52,6 +54,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }.store(in: &bag)
 
         model.onEvent = { [weak self] in self?.handle($0) }
+        model.onRemind = { [weak self] quiet in
+            if !quiet { Chime.play(.restEnd) }
+            if self?.capturePanel == nil { self?.showClock(auto: true) }
+        }
+        // 面板没开着时，要说的话单独弹一下
+        model.$notice.receive(on: RunLoop.main).sink { [weak self] text in
+            guard let self, let text, self.tasksWindow?.isVisible != true else { return }
+            self.model.notice = nil
+            let a = NSAlert()
+            a.messageText = text
+            a.addButton(withTitle: "知道了")
+            NSApp.activate(ignoringOtherApps: true)
+            a.runModal()
+        }.store(in: &bag)
         model.objectWillChange.receive(on: RunLoop.main).sink { [weak self] in self?.refreshBar() }.store(in: &bag)
         refreshBar()
         model.startTicking()
@@ -212,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func makeMenu() -> NSMenu {
         let menu = NSMenu()
+        menu.addItem(item("任务面板", #selector(openTasks)))
         menu.addItem(item("设置…", #selector(openSettings)))
         menu.addItem(.separator())
         menu.addItem(item("退出 Juggle", #selector(quit)))
@@ -225,6 +242,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         i.target = self
         return i
     }
+
+    // MARK: 任务面板
+
+    @objc func openTasks() {
+        hideClock()
+        if tasksWindow == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 720),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
+            w.contentViewController = NSHostingController(rootView: TaskPanelView(model: model, openSettings: { [weak self] in self?.openSettings() }))
+            w.title = "Juggle"
+            w.isReleasedWhenClosed = false
+            w.delegate = self
+            w.setContentSize(NSSize(width: 1080, height: 720))
+            w.center()
+            w.setFrameAutosaveName("tasks")
+            tasksWindow = w
+        }
+        NSApp.setActivationPolicy(.regular) // 开着面板时能用 ⌘Tab 切回来，关了就只留菜单栏
+        NSApp.activate(ignoringOtherApps: true)
+        tasksWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ note: Notification) {
+        guard note.object as? NSWindow === tasksWindow else { return }
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    /// 面板开着时点程序坞图标
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { openTasks(); return false }
 
     // MARK: 设置窗口
 
@@ -258,6 +304,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         edit.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         let main = NSMenu()
+        let app = NSMenuItem()
+        app.submenu = NSMenu()
+        app.submenu!.addItem(item("设置…", #selector(openSettings)))
+        app.submenu!.items[0].keyEquivalent = ","
+        app.submenu!.addItem(item("退出 Juggle", #selector(quit)))
+        app.submenu!.items[1].keyEquivalent = "q"
+        main.addItem(app)
         let holder = NSMenuItem()
         holder.submenu = edit
         main.addItem(holder)

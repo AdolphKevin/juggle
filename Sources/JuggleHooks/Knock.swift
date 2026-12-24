@@ -2,7 +2,7 @@ import Foundation
 
 /// Agent 接入时投进收件箱的一条。不含你说的话，只含它停下时最后一句和对话标题。
 public struct Knock: Codable, Equatable {
-    public enum Kind: String, Codable { case said, stopped, resumed }
+    public enum Kind: String, Codable { case said, stopped, resumed, took, suggested }
     public var kind: Kind
     public var session: String
     public var agent: String
@@ -12,11 +12,17 @@ public struct Knock: Codable, Equatable {
     public var title: String?
     /// 对话记录文件，用来读标题
     public var transcript: String?
+    /// 由 Juggle 打开的对话带着的暗号
+    public var hand: String?
+    /// 在 Rex 的哪个终端里
+    public var block: String?
+    /// 领取、建议时说的是哪个子任务
+    public var sub: UUID?
 
     public init(kind: Kind, session: String, agent: String, dir: String, text: String = "", at: Date = Date(),
-                title: String? = nil, transcript: String? = nil) {
+                title: String? = nil, transcript: String? = nil, sub: UUID? = nil) {
         self.kind = kind; self.session = session; self.agent = agent; self.dir = dir; self.text = text; self.at = at
-        self.title = title; self.transcript = transcript
+        self.title = title; self.transcript = transcript; self.sub = sub
     }
 
     /// 各家 hook 的事件名对应到两件事
@@ -70,6 +76,8 @@ public enum Home {
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Juggle")
     }
     public static var inbox: URL { dir.appendingPathComponent("inbox") }
+    /// 领取的凭据，一个子任务一份，谁先建出来算谁的
+    public static var claims: URL { dir.appendingPathComponent("claims") }
     public static var tool: URL { dir.appendingPathComponent("bin/juggle") }
 }
 

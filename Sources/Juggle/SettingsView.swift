@@ -15,6 +15,22 @@ struct SettingsView: View {
     @SwiftUI.State private var agents = AgentTarget.all.filter(\.exists)
     @SwiftUI.State private var installed = Set(AgentTarget.all.filter(\.isInstalled).map(\.id))
     @SwiftUI.State private var agentError: String?
+    @SwiftUI.State private var copied = false
+    @SwiftUI.State private var terminal = Launcher.choice
+    private let terminals = Launcher.choices
+
+    static let howToTake = """
+    ## Juggle 任务
+
+    用户让你从 Juggle 里取任务时，执行：
+
+        J="$HOME/Library/Application Support/Juggle/bin/juggle"
+        "$J" tasks                     # 这个项目有哪些等着取的子任务
+        "$J" take 编号                  # 领取一个，按它输出的交代去做
+        "$J" suggest 编号 "子任务名"     # 发现还有该做的，提个建议，由用户决定
+
+    一次只领一个。做完就停下来等用户验收，不要自己接着领下一个。
+    """
 
     var body: some View {
         Form {
@@ -72,6 +88,23 @@ struct SettingsView: View {
                 } header: { Text("接入 Agent") } footer: {
                     note(agentError ?? "接入后，在 Agent 里说话会自动切换专注，它停下来会显示“等你处理”。关掉只移除 Juggle 加的 hook。")
                 }
+
+                Section {
+                    Picker("在哪里打开对话", selection: $terminal) {
+                        ForEach(terminals, id: \.id) { Text($0.title).tag($0.id) }
+                    }
+                    .onChange(of: terminal) { UserDefaults.standard.set(terminal, forKey: Launcher.choiceKey) }
+                } footer: { note("列出的是系统登记的终端。用别的终端，就选“只复制命令”，粘贴过去执行。") }
+
+                Section {
+                    LabeledContent("让 Agent 自己来取任务") {
+                        Button(copied ? "已复制" : "复制说明") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(Self.howToTake, forType: .string)
+                            copied = true
+                        }
+                    }
+                } footer: { note("贴到 CLAUDE.md 或 AGENTS.md。它只看得到你放着等它来取的子任务，做完一个就停下。") }
             }
         }
         .formStyle(.grouped)
