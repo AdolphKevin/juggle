@@ -286,7 +286,7 @@ public extension Engine {
         edit(id) { it in
             it.due = day
             it.monthDay = day.flatMap { Int($0.suffix(2)) }
-            if day == nil { it.repeats = nil } else { it.unsorted = false } // 给它定了日期，就是当成单独的任务
+            if day == nil { it.repeats = nil } else { it.standAlone() } // 给它定了日期，就是当成单独的任务
         }
         guard let it = task(id), it.due != nil else { return }
         if !isAhead(it, now) { bringIn(id); return }
@@ -305,7 +305,7 @@ public extension Engine {
         state.arrangedOn = today
     }
 
-    func setRemind(_ id: UUID, _ at: Date?) { edit(id) { $0.remind = at; $0.reminded = 0; if at != nil { $0.unsorted = false } } }
+    func setRemind(_ id: UUID, _ at: Date?) { edit(id) { $0.remind = at; $0.reminded = 0; if at != nil { $0.standAlone() } } }
 
     /// 重复要有起点，没定日期就从今天算
     func setRepeat(_ id: UUID, _ r: Repeat?, now: Date = Date()) {

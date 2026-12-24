@@ -396,7 +396,7 @@ struct ItemRow: View {
         .contextMenu {
             Button("改名", action: beginRename)
             Button("完成") { act { $0.removeItem(item.id) } }
-            if !item.dirs.isEmpty {
+            if !item.dirs.isEmpty, !item.unsorted {
                 Section("归到这个任务的目录：" + item.dirs.map { ($0 as NSString).lastPathComponent }.joined(separator: "、")) {
                     Button("不再归到这里") { model.act { $0.releaseDirs(item.id) } }
                 }
@@ -434,9 +434,8 @@ struct SortMenu: View {
     var body: some View {
         let others = model.state.items.filter { $0.id != item.id && !$0.unsorted }
         IconMenu(icon: Icon.move, hint: "归类：归到别的任务下，或者单独算", say: $say) {
-            Button("单独算一个任务") { act { $0.standAlone(item.id) } }
-            Section(others.isEmpty ? "还没有别的任务可以归" : "归到任务下，成为子任务") { targets(others, withDirs: true) }
-            if !others.isEmpty { Menu("只归这次的，以后这个目录不算") { targets(others, withDirs: false) } }
+            choices(others, withDirs: false)
+            Menu("以后这个目录里新开的对话也一起") { choices(others, withDirs: true) }
             if canIgnore {
                 Divider()
                 Button("忽略这个目录…", role: .destructive) { ignoring = true }
@@ -444,11 +443,14 @@ struct SortMenu: View {
         }
         .confirmationDialog("以后不把“\(item.dirs.map { ($0 as NSString).lastPathComponent }.joined(separator: "、"))”里的对话算成任务？", isPresented: $ignoring) {
             Button("忽略", role: .destructive) { act { $0.ignore(item.id) } }
-        } message: { Text("“\(item.name)”和它的番茄钟记录会一起删掉，不能恢复。") }
+        } message: { Text("“\(item.name)”和它的番茄钟记录会一起删掉，找不回来。目录以后可以在“未归类”里恢复。") }
     }
 
-    private func targets(_ others: [Item], withDirs: Bool) -> some View {
-        ForEach(others) { it in Button(it.name) { act { $0.tuck(item.id, under: it.id, withDirs: withDirs) } } }
+    @ViewBuilder private func choices(_ others: [Item], withDirs: Bool) -> some View {
+        Button("单独算一个任务") { act { $0.standAlone(item.id, withDirs: withDirs) } }
+        Section(others.isEmpty ? "还没有别的任务可以归" : "归到任务下，成为子任务") {
+            ForEach(others) { it in Button(it.name) { act { $0.tuck(item.id, under: it.id, withDirs: withDirs) } } }
+        }
     }
 }
 

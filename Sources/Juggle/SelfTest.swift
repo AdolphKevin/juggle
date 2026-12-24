@@ -437,6 +437,12 @@ enum SelfTest {
         await pause(6)
         check("Agent 起好标题后，任务名自己换上，10 字以内", bar().hasSuffix("  postcard 首页改成两栏"), bar())
         shot(d.clockPanel, "15-titled")
+        let first = m.engine.main!.id
+        await knock("UserPromptSubmit", "t2", "/w/postcard")
+        let again = m.engine.main!
+        check("同一个目录里再开一个对话，又是一个新任务，专注换过去", again.id != first && again.unsorted && again.name == "postcard" && bar().contains("  postcard") && Probe.frame("sort.postcard") != nil && m.engine.item(first) != nil, "\(m.state.items.map(\.name)) \(bar())")
+        shot(w, "15-panel-again")
+        m.act { $0.play(first, at: Date()); $0.deleteTask(again.id) }; await pause(0.4)
 
         print("结束它")
         let id = m.engine.main!.id
@@ -552,6 +558,12 @@ enum SelfTest {
         m.act { $0.ignore($0.state.mainID!) }
         await knock("UserPromptSubmit", "s2", "/w/scratch")
         check("忽略了这个目录，再去说话也不算任务", listed && !m.engine.open.contains { $0.name == "scratch" } && Probe.frame("sort.scratch") == nil)
+        shot(w, "56-panel-ignored")
+        await tap("unignore.scratch", w); await pause(0.6) // 等那一行淡出
+        check("点“恢复”，忽略名单里就没有它了", m.state.ignoredDirs.isEmpty && Probe.frame("unignore.scratch") == nil)
+        await knock("UserPromptSubmit", "s2", "/w/scratch")
+        check("恢复后再说一句，就有了任务，专注换过去", m.engine.main?.name == "scratch" && Probe.frame("sort.scratch") != nil)
+        m.act { $0.deleteTask($0.state.mainID!) }
         w.close()
 
         // 放在最后：不碰窗口，也不推迟前面的步骤，免得和同时跑的几段撞上

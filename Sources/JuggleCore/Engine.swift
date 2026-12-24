@@ -23,7 +23,7 @@ public struct Item: Codable, Identifiable, Equatable {
     /// 0 还没提醒，1 提醒了，2 你点过知道了
     public var reminded = 0
     public var repeats: Repeat?
-    /// 在新目录里开口就有了，你还没说它单独算，还是归到哪个任务下
+    /// 新开一个对话就有了，你还没说它单独算，还是归到哪个任务下。这时 dirs 只记着在哪里说的，不把那个目录算给它
     public var unsorted = false
 
     public init(name: String, seenAt: Int, dirs: [String] = []) {
@@ -50,6 +50,9 @@ public struct Item: Codable, Identifiable, Equatable {
         repeats = try c.decodeIfPresent(Repeat.self, forKey: .repeats)
         unsorted = try c.decodeIfPresent(Bool.self, forKey: .unsorted) ?? false
     }
+
+    /// 单独算一个任务，只带着自己的对话，目录留给别人
+    mutating func standAlone() { if unsorted { unsorted = false; dirs = [] } }
 }
 
 /// 已经结束的一件事，留着当天查看和恢复
@@ -218,6 +221,8 @@ public struct State: Codable, Equatable {
         focusLog = try get(.focusLog, [:])
         countingFrom = try c.decodeIfPresent(Date.self, forKey: .countingFrom)
             ?? (!c.contains(.focusLog) && phase == .running ? start : nil) // 升级时正在进行的一轮也算上
+        // 早先没归类的任务靠目录认对话，现在靠对话本身
+        for it in items + later where it.unsorted { if let s = it.titleFrom, sessionItem[s] == nil { sessionItem[s] = it.id } }
     }
 }
 
@@ -370,8 +375,10 @@ public final class Engine {
 
     /// 还没完，放回进行中
     public func reopen(_ id: UUID) {
+        let sessions = state.done.last { $0.id == id }?.sessions ?? []
         guard item(id) == nil, let it = undone(id) else { return }
         state.items.append(it)
+        for t in state.talks where sessions.contains(t.id) && owner(session: t.id, dir: t.dir) == nil { state.sessionItem[t.id] = id }
         see(id)
         if lastRemoved?.item.id == id { lastRemoved = nil }
     }
@@ -696,9 +703,9 @@ public final class Engine {
     public func owner(session: String, dir: String) -> UUID? {
         if let id = state.sessionItem[session], task(id) != nil { return id }
         var best: (id: UUID, depth: Int)?
-        for it in open { // 同一个目录，进行中的优先
-            // 没归类的只认这一个目录，个人目录也是，免得把底下的全揽过来
-            for d in it.dirs where dir == d || !it.unsorted && d != NSHomeDirectory() && dir.hasPrefix(d + "/") {
+        for it in open where !it.unsorted { // 同一个目录，进行中的优先；没归类的只认自己那个对话
+            // 个人目录只认它自己，免得把底下的全揽过来
+            for d in it.dirs where dir == d || d != NSHomeDirectory() && dir.hasPrefix(d + "/") {
                 if d.count > best?.depth ?? -1 { best = (it.id, d.count) }
             }
         }
@@ -712,12 +719,12 @@ public final class Engine {
         return id
     }
 
-    /// 目录名里就带着这件事的名字时，自动归过去
+    /// 目录名里就带着这件事的名字时，自动归过去。名字得是你起的；取自对话标题的不算，那只是碰巧提到
     func claimByName() {
         for t in state.talks where owner(session: t.id, dir: t.dir) == nil && !state.ignoredDirs.contains(t.dir) {
             let base = "-" + (t.dir as NSString).lastPathComponent.slug + "-"
             let hits = state.items.filter { it in
-                !it.unsorted && it.name.split(separator: " ").contains { w in
+                !it.unsorted && it.titleFrom == nil && it.name.split(separator: " ").contains { w in
                     let w = String(w).slug
                     return w.count >= 4 && base.contains("-\(w)-")
                 }
@@ -727,7 +734,7 @@ public final class Engine {
     }
 
     public func claim(dir: String, to id: UUID) {
-        for it in open where it.dirs.contains(dir) { edit(it.id) { $0.dirs.removeAll { $0 == dir } } }
+        for it in open where !it.unsorted && it.dirs.contains(dir) { edit(it.id) { $0.dirs.removeAll { $0 == dir } } }
         edit(id) { $0.dirs.append(dir) }
         state.ignoredDirs.removeAll { $0 == dir }
     }
@@ -739,7 +746,7 @@ public final class Engine {
 
     // MARK: 没归类的
 
-    /// 在没归属的地方开口：那就是一个新任务，照常计时，归类以后再说
+    /// 没归属的对话开口了：那就是一个新任务，照常计时，归类以后再说。同一个目录里的几个对话，各是各的
     private func adopt(_ session: String, _ dir: String) -> UUID? {
         guard !dir.isEmpty, !state.ignoredDirs.contains(dir), let t = state.talks.first(where: { $0.id == session }) else { return nil }
         // 名字用对话的标题；标题还没出来就先用目录名，出来了自动换上
@@ -747,15 +754,20 @@ public final class Engine {
         it.titleFrom = session
         it.unsorted = true
         state.items.append(it)
+        claim(session: session, to: it.id)
         return it.id
     }
 
-    /// 就是一个单独的任务，不归到别人下面
-    public func standAlone(_ id: UUID) { edit(id) { $0.unsorted = false } }
+    /// 就是一个单独的任务，不归到别人下面。withDirs：以后在它的目录里新开的对话也算它
+    public func standAlone(_ id: UUID, withDirs: Bool = false) {
+        guard let it = task(id), it.unsorted else { return }
+        edit(id) { $0.standAlone() }
+        if withDirs { it.dirs.forEach { claim(dir: $0, to: id) } }
+    }
 
     /// 归到另一个任务下，成为它的子任务。专注过的时间、对话、自己的子任务都跟过去；正专注着它，计时不停。
-    /// withDirs：以后在这些目录里开的对话也算那个任务
-    public func tuck(_ id: UUID, under parent: UUID, withDirs: Bool = true, at now: Date = Date()) {
+    /// withDirs：以后在它的目录里新开的对话也算那个任务
+    public func tuck(_ id: UUID, under parent: UUID, withDirs: Bool = false, at now: Date = Date()) {
         guard id != parent, task(parent) != nil, task(id) != nil else { return }
         if state.mainID == id { split(now) } // 先把正在算的记到它头上，再一起带走
         let it = task(id)!, mine = talks(of: id)
@@ -771,8 +783,8 @@ public final class Engine {
             p.subs += [sub] + it.subs
             p.note = [p.note, it.note].filter { !$0.isEmpty }.joined(separator: "；")
             p.seenAt = max(p.seenAt, it.seenAt)
-            if withDirs { p.dirs += it.dirs.filter { !p.dirs.contains($0) } }
         }
+        if withDirs { it.dirs.forEach { claim(dir: $0, to: parent) } }
         for (k, h) in state.hands where h.item == id { state.hands[k]!.item = parent }
         if state.mainID == id { state.mainID = parent; state.mainSubID = state.mainSubID ?? sub.id }
         if state.nextID == id { state.nextID = parent; state.nextSubID = state.nextSubID ?? sub.id }
@@ -791,6 +803,9 @@ public final class Engine {
         state.ignoredDirs += it.dirs.filter { !state.ignoredDirs.contains($0) }
         deleteTask(id, at: now)
     }
+
+    /// 不再忽略。从下一句话开始算
+    public func unignore(dir: String) { state.ignoredDirs.removeAll { $0 == dir } }
 
     public func releaseDirs(_ id: UUID) {
         edit(id) { $0.dirs = [] }
@@ -811,8 +826,9 @@ public final class Engine {
     private func prune(before: Date) {
         state.talks.removeAll { max($0.saidAt ?? .distantPast, $0.stoppedAt ?? .distantPast) < before }
         let alive = Set(state.talks.map(\.id))
-        state.sessionItem = state.sessionItem.filter { alive.contains($0.key) }
-        state.sessionSub = state.sessionSub.filter { alive.contains($0.key) }
+        // 任务还在，就一直认得它的对话，隔再久回去说话也不会另起一个
+        state.sessionItem = state.sessionItem.filter { alive.contains($0.key) || task($0.value) != nil }
+        state.sessionSub = state.sessionSub.filter { alive.contains($0.key) || state.sessionItem[$0.key] != nil }
     }
 
     // MARK: 走时

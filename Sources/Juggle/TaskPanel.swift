@@ -136,14 +136,39 @@ struct TaskPanelView: View {
                             case .wait: empty("没有任务在等你", "Agent 停下来等你处理时，会出现在这里")
                             case .plan: empty("还没有已安排的任务", "定在今天之后的放在这里，到了那天自己回到进行中")
                             case .later: empty("没有稍后做的任务", "不急的先记在这里")
-                            case .stray: empty("都归好了", "在新目录里跟 Agent 说话就有了一个任务，归类前也列在这里")
+                            case .stray: empty("都归好了", "跟 Agent 新开一个对话就有了一个任务，归类前也列在这里")
                             default: empty("手上还没有任务", "在上面写一个，回车就加进来")
                             }
                         }
                     }
                 }
+                if section == .stray, !s.ignoredDirs.isEmpty { ignored }
             }
             .padding(18)
+        }
+    }
+
+    /// 忽略了哪些目录，随时能恢复。光看目录名常认不出来，带上最近聊的
+    private var ignored: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("忽略的目录，在这些地方说话不算任务").font(.system(size: 12)).foregroundStyle(Look.dim)
+            ForEach(s.ignoredDirs, id: \.self) { dir in
+                let name = (dir as NSString).lastPathComponent
+                let last = s.talks.filter { $0.dir == dir && !$0.title.isEmpty }.max { $0.lastAt < $1.lastAt }
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(name).font(.system(size: 14)).lineLimit(1).truncationMode(.middle)
+                        Text(last.map { "最近聊的：" + $0.title } ?? (dir as NSString).abbreviatingWithTildeInPath)
+                            .font(.system(size: 12)).foregroundStyle(Look.dim).lineLimit(1).truncationMode(.middle)
+                    }
+                    .help(dir)
+                    Spacer(minLength: 8)
+                    Button("恢复") { withAnimation(.snappy) { model.act { $0.unignore(dir: dir) } } }
+                        .buttonStyle(PanelButton()).help("以后在这里说话又算任务，从下一句开始").probe("unignore." + name)
+                }
+                .padding(.horizontal, 12).frame(minHeight: 50)
+                .card()
+            }
         }
     }
 
@@ -310,7 +335,7 @@ struct TaskCard: View {
                 } else {
                     Button("加入进行中") { model.act { $0.bringIn(item.id) } }
                 }
-                if !item.dirs.isEmpty {
+                if !item.dirs.isEmpty, !item.unsorted {
                     SwiftUI.Section("归到这个任务的目录：" + item.dirs.map { ($0 as NSString).lastPathComponent }.joined(separator: "、")) {
                         Button("不再归到这里") { model.act { $0.releaseDirs(item.id) } }
                     }
