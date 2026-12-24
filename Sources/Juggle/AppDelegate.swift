@@ -259,6 +259,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             w.setFrameAutosaveName("tasks")
             tasksWindow = w
         }
+        #if SELFTEST // 这一段只点不打字，不抢正在用电脑的人的键盘
+        if ProcessInfo.processInfo.environment["JG_PART"] == "agents" { tasksWindow?.orderFrontRegardless(); return }
+        #endif
         NSApp.setActivationPolicy(.regular) // 开着面板时能用 ⌘Tab 切回来，关了就只留菜单栏
         NSApp.activate(ignoringOtherApps: true)
         tasksWindow?.makeKeyAndOrderFront(nil)

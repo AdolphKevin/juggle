@@ -101,6 +101,8 @@ MSG=$'第一行 "引号" $HOME `x`\n第二行 '"'"'单引号'"'"
 put aaaa1111 agent=claude dir=$W hand=tok worktree=juggle-1 "prompt=$MSG"
 ok "Claude：目录、暗号、worktree 都对，多行和引号原样送到" "$(PATH=$T/fake:$PATH $Z start aaaa1111)" "$W"$'\ntok\n'"--worktree|juggle-1|--|$MSG|"
 ok "打开过就没有了" "$($Z start aaaa1111 2>&1 </dev/null) $(ls $JUGGLE_HOME/launch)" "没有等着打开的对话，可能已经打开过或收回了。 "
+ln -s $W $T/link; put abab1111 agent=claude dir=$T/link prompt=做
+ok "目录经过软链接，Agent 看到的还是你选的路径" "$(PATH=$T/fake:$PATH $Z start abab | one)" "$T/link  --|做|"
 put bbbb1111 agent=codex dir=$W hand=tok worktree=juggle-2 prompt=做
 ok "Codex：替它建好 worktree 再进去" "$(PATH=$T/fake:$PATH $Z start bbbb 2>/dev/null | grep -v 'HEAD is' | one) $(git -C $W-juggle-2 branch --show-current)" "$W-juggle-2 tok --|做| juggle-2"
 put cccc1111 agent=codex dir=$W resume=s9

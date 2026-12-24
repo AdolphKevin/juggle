@@ -74,7 +74,7 @@ public struct Launch: Codable {
     }
 
     private func prepare() throws -> (String, [String]) {
-        guard chdir(dir) == 0 else { throw Problem(message: "找不到目录 \(dir)") }
+        guard Self.go(dir) else { throw Problem(message: "找不到目录 \(dir)") }
         guard let path = Self.find(agent) else { throw Problem(message: "找不到 \(agent) 命令，请先确认在终端里能直接运行它。") }
         if let hand { setenv("JUGGLE_HAND", hand, 1) }
         if let resume { return (path, agent == "codex" ? [agent, "resume", resume] : [agent, "--resume", resume]) }
@@ -84,6 +84,9 @@ public struct Launch: Codable {
         }
         return (path, args + ["--", prompt ?? ""])
     }
+
+    /// 和 shell 的 cd 一样连 PWD 一起换，经过软链接的目录才会保持你选的那个路径
+    private static func go(_ dir: String) -> Bool { chdir(dir) == 0 && setenv("PWD", dir, 1) == 0 }
 
     /// 自己不会建 worktree 的，替它建在项目旁边
     private func enter(_ name: String) throws {
@@ -96,7 +99,7 @@ public struct Launch: Codable {
             git.waitUntilExit()
             guard git.terminationStatus == 0 else { throw Problem(message: "没能建好 worktree。") }
         }
-        guard chdir(path) == 0 else { throw Problem(message: "进不去 \(path)") }
+        guard Self.go(path) else { throw Problem(message: "进不去 \(path)") }
     }
 
     private static func find(_ name: String) -> String? {
