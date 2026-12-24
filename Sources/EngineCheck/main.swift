@@ -301,6 +301,25 @@ scene("结束与今天") {
     check("第二天不再显示", e.doneToday(at(12 + 1440)).isEmpty)
 }
 
+scene("已完成按日期分组") {
+    let cal = Calendar.current
+    // 2026-12-24 周四 00:30，刚过零点
+    let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 0, minute: 30))!
+    func on(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date { cal.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))! }
+    let e = Engine()
+    func finish(_ name: String, _ d: Date) -> UUID { let id = e.addItem(name)!; e.removeItem(id, at: d); return id }
+    check("什么都没完成时，没有分组", e.doneByDay(now).isEmpty)
+    _ = finish("七天前", on(17, 23, 59)); _ = finish("第七天", on(18, 0))
+    let early = finish("周二早", on(22, 9)); _ = finish("周二晚", on(22, 20))
+    _ = finish("昨晚", on(23, 23, 59)); _ = finish("今天", on(24, 0, 10))
+    let days = e.doneByDay(now)
+    check("今天、昨天、再早写日期，没完成的日子不列", days.map(\.title) == ["今天", "昨天", "12月22日 周二", "12月18日 周五"])
+    check("按自然日分，同一天里最近的在前", days.map { $0.items.map(\.item.name) } == [["今天"], ["昨晚"], ["周二晚", "周二早"], ["第七天"]])
+    e.reopen(early)
+    check("前几天的也能放回进行中", e.item(early) != nil && e.doneByDay(now)[2].items.map(\.item.name) == ["周二晚"])
+    check("过了一天，今天变成昨天", e.doneByDay(on(25, 9)).map(\.title) == ["昨天", "12月23日 周三", "12月22日 周二"])
+}
+
 scene("今天专注了多久") {
     let (e, _, kb, metrics) = fresh()
     func min(_ m: Double) -> Int { Int((e.focusToday(at(m)) / 60).rounded()) }

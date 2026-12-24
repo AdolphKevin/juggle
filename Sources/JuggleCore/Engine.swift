@@ -60,6 +60,15 @@ public struct Done: Codable, Identifiable, Equatable {
     public var nextTask: UUID?
 }
 
+/// 同一天完成的任务
+public struct DoneDay: Identifiable, Equatable {
+    /// 这天零点
+    public var id: Date
+    /// 今天、昨天，再早写日期：12月22日 周二
+    public var title: String
+    public var items: [Done]
+}
+
 /// 一个 Agent 对话。只记它在跑还是停了，不关心对面是谁
 public struct Talk: Codable, Identifiable, Equatable {
     public var id: String
@@ -335,6 +344,27 @@ public final class Engine {
     public func doneToday(_ now: Date) -> [Done] {
         state.done.filter { Calendar.current.isDate($0.at, inSameDayAs: now) }.sorted { $0.at > $1.at }
     }
+
+    /// 最近 7 天（含今天）完成的任务，按完成日期分组，最近的在前；没有完成任务的日子不列
+    public func doneByDay(_ now: Date) -> [DoneDay] {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: now)
+        let first = cal.date(byAdding: .day, value: -6, to: today)!
+        return Dictionary(grouping: state.done.filter { $0.at >= first }) { cal.startOfDay(for: $0.at) }
+            .sorted { $0.key > $1.key }
+            .map { day, items in
+                let ago = cal.dateComponents([.day], from: day, to: today).day!
+                return DoneDay(id: day, title: ago <= 0 ? "今天" : ago == 1 ? "昨天" : Self.dayTitle.string(from: day),
+                               items: items.sorted { $0.at > $1.at })
+            }
+    }
+
+    private static let dayTitle: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日 EEE"
+        return f
+    }()
 
     /// 还没完，放回进行中
     public func reopen(_ id: UUID) {

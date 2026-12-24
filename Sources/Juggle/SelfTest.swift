@@ -382,6 +382,28 @@ enum SelfTest {
         shot(w, "17-done-list")
         await tap("check.postcard 首页改成两栏", w)
         check("从今天已完成里放回进行中", m.engine.item(id) != nil && m.engine.doneToday(Date()).isEmpty)
+
+        print("已完成按日期分组")
+        func finish(_ name: String, daysAgo: Int) {
+            m.act { $0.removeItem($0.addItem(name)!, at: Calendar.current.date(byAdding: .day, value: -daysAgo, to: Date())!) }
+        }
+        /// 面板里从上到下的分组标题
+        func shownDays() -> [String] {
+            Probe.names.filter { $0.hasPrefix("day.") }.sorted { Probe.frame($0)!.midY > Probe.frame($1)!.midY }.map { String($0.dropFirst(4)) }
+        }
+        finish("回邮件", daysAgo: 3); finish("整理设计", daysAgo: 1)
+        m.act { $0.forgetRemoved() }; await pause(0.4)
+        shot(w, "18-done-days-before")
+        let old = m.engine.doneByDay(Date()).last!.title
+        check("今天没有完成的，也能看到前几天的", shownDays() == ["昨天", old] && old.contains("月"), "\(shownDays())")
+        check("任务排在自己那天下面", (Probe.frame("check.回邮件")?.midY ?? .infinity) < Probe.frame("day." + old)!.midY && (Probe.frame("check.整理设计")?.midY ?? 0) > Probe.frame("day." + old)!.midY)
+        await tap("check.回邮件", w)
+        check("最下面是最早那天的，能放回进行中", m.state.items.contains { $0.name == "回邮件" } && m.engine.doneByDay(Date()).map(\.title) == ["昨天"])
+        for (i, n) in ["写周报", "对齐口径", "发版", "改文案", "看数据", "修登录"].enumerated() { finish(n, daysAgo: i / 2) }
+        m.act { $0.forgetRemoved() }; await pause(0.4)
+        shot(w, "19-done-days")
+        check("今天、昨天、再早，从上往下排", shownDays().prefix(2) == ["今天", "昨天"] && shownDays().count == 3, "\(shownDays())")
+        m.act { e in for n in ["回邮件"] { if let i = e.state.items.first(where: { $0.name == n }) { e.removeItem(i.id) } }; e.forgetRemoved() }
         m.act { $0.endEarly(now: Date()) }
         d.hideClock(); w.close()
 

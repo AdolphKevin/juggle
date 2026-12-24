@@ -58,7 +58,7 @@ struct TaskPanelView: View {
         case .today: return e.open.filter { $0.due.map { $0 <= today } ?? false }.sorted { $0.due! < $1.due! }
         case .plan: return e.open.filter { $0.due != nil }.sorted { $0.due! < $1.due! }
         case .later: return s.later
-        case .done: return s.done.sorted { $0.at > $1.at }.map(\.item)
+        case .done: return e.doneByDay(model.now).flatMap { $0.items.map(\.item) }
         case .stray: return []
         }
     }
@@ -118,10 +118,21 @@ struct TaskPanelView: View {
                         let strays = e.unclaimed(model.now)
                         ForEach(strays) { StrayRow(model: model, stray: $0) }
                         if strays.isEmpty { empty("今天的对话都归好了") }
+                    } else if section == .done {
+                        let days = e.doneByDay(model.now)
+                        ForEach(days) { day in
+                            Text(day.title).font(.system(size: 12)).foregroundStyle(Look.dim)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, day.id == days.first?.id ? 0 : 10).probe("day." + day.title)
+                            ForEach(day.items) { d in
+                                TaskCard(model: model, item: d.item, done: true, doneAt: d.at, on: d.id == shown?.id) { picked = d.id }
+                            }
+                        }
+                        if days.isEmpty { empty("最近 7 天还没有完成的任务") }
                     } else {
                         let all = items(section)
                         ForEach(all) { it in
-                            TaskCard(model: model, item: it, done: section == .done, on: it.id == shown?.id) { picked = it.id }
+                            TaskCard(model: model, item: it, done: false, on: it.id == shown?.id) { picked = it.id }
                         }
                         if all.isEmpty { empty("这里还没有任务") }
                     }
@@ -236,6 +247,7 @@ struct TaskCard: View {
     @ObservedObject var model: AppModel
     let item: Item
     let done: Bool
+    var doneAt: Date?
     let on: Bool
     var pick: () -> Void
 
@@ -262,6 +274,7 @@ struct TaskCard: View {
             }
             Spacer(minLength: 8)
             if !done { side }
+            if let doneAt { Text(Days.clock(doneAt)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim) }
             if active {
                 UnseenDot(unseen: e.unseen(item), on: isMain)
                 let fresh = e.unseen(item) == 0 && !e.talks(of: item.id).contains(where: \.isWaiting)
