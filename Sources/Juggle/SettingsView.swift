@@ -13,11 +13,12 @@ struct SettingsView: View {
     @AppStorage(Chime.key(.restEnd)) private var restTone = Chime.standard(.restEnd).rawValue
     @AppStorage(Chime.volumeKey) private var volume = Chime.defaultVolume
     @SwiftUI.State private var soundError: String?
+    @AppStorage(Theme.key) private var theme = Theme.system.rawValue
 
     var body: some View {
         let s = model.state
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 Text("设置").font(.system(size: 21, weight: .semibold))
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 0) {
@@ -25,7 +26,7 @@ struct SettingsView: View {
                         length("每次休息", "rest", s.restMinutes, step: 1, max: 60) { v in model.act { $0.setLengths(work: s.workMinutes, rest: v) } }
                     }
                     .padding(.vertical, 12)
-                    .background(Look.card, in: RoundedRectangle(cornerRadius: 9))
+                    .card()
                     note("正在计的这一轮不受影响")
                 }
                 group("时间到之后") {
@@ -54,6 +55,9 @@ struct SettingsView: View {
                     }
                     note(hotKey.problem ?? (hotKey.recording ? "按下你想用的组合键，按 Esc 取消" : "点一下再按键，就能换成任意组合"), alarm: hotKey.problem != nil)
                 }
+                group("主题") {
+                    HStack(spacing: 5) { ForEach(Theme.allCases, id: \.self) { themeTile($0) } }
+                }
             }
             .padding(18)
         }
@@ -77,8 +81,8 @@ struct SettingsView: View {
             Spacer(minLength: 8)
             content()
         }
-        .padding(.horizontal, 12).frame(height: 44)
-        .background(Look.card, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 12).frame(height: 40)
+        .card()
     }
 
     private func note(_ text: String, alarm: Bool = false) -> some View {
@@ -109,11 +113,25 @@ struct SettingsView: View {
                 Spacer(minLength: 8)
                 if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Look.red) }
             }
-            .padding(.horizontal, 14).frame(height: 44)
-            .background(on ? Look.cardOn : Look.card, in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 14).frame(height: 40)
+            .card(on ? Look.cardOn : Look.card)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).probe("set.end." + id)
+    }
+
+    private func themeTile(_ t: Theme) -> some View {
+        let on = theme == t.rawValue
+        return Button { theme = t.rawValue; t.apply() } label: {
+            HStack(spacing: 7) {
+                Image(systemName: t.icon).foregroundStyle(on ? Look.red : Look.dim)
+                Text(t.rawValue).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity).frame(height: 40)
+            .card(on ? Look.cardOn : Look.card)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).probe("set.theme.\(t)")
     }
 
     // MARK: 提示音
@@ -235,7 +253,7 @@ struct AgentSettings: View {
             if t.needsTrust && on { note("首次接入要在 \(t.title) 里输入 /hooks，信任 Juggle 的两条 hook") }
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
-        .background(Look.field, in: RoundedRectangle(cornerRadius: 7))
+        .inset()
     }
 
     private func note(_ text: String, alarm: Bool = false) -> some View {

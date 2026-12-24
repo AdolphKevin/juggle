@@ -144,7 +144,7 @@ struct ClockPanelView: View {
             CheckButton(hint: "完成") { model.act { $0.returnToMain() } }
         }
         .padding(4).padding(.leading, 6)
-        .background(tomato.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        .inset(tomato.opacity(0.12))
     }
 
     // MARK: 进行中的事
@@ -160,7 +160,7 @@ struct ClockPanelView: View {
                 (Text("今天专注 ") + Text(model.focusToday).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary)).monospacedDigit()
             }
             .font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.bottom, 4)
-            ForEach(rest) { ItemRow(model: model, item: $0, isNext: s.phase != .running && s.nextID == $0.id) }
+            ForEach(rest) { ItemRow(model: model, item: $0, isNext: s.phase != .running && s.nextID == $0.id, close: close) }
             if let name = engine.removedName {
                 HStack {
                     Text("已完成 \(name)").lineLimit(1).foregroundStyle(.secondary)
@@ -238,7 +238,7 @@ struct ClockPanelView: View {
                 Button("结束并休息 \(restText)") { model.act { $0.rest(now: Date()) }; close() }.buttonStyle(ActionStyle(primary: true)).probe("pop.rest")
             case .between:
                 if engine.main != nil {
-                    Button("开始下一轮") { start() }.buttonStyle(ActionStyle()).disabled(s.nextID == nil)
+                    Button("接着做") { again() }.buttonStyle(ActionStyle()).probe("pop.again")
                     Button("休息 \(restText)") { model.act { $0.rest(now: Date()) }; close() }.buttonStyle(ActionStyle(primary: true))
                 } else {
                     startButton
@@ -249,15 +249,24 @@ struct ClockPanelView: View {
         }
     }
 
-    private var startButton: some View {
-        Button("开始专注 \(clockText)") { start() }
-            .buttonStyle(ActionStyle(primary: true))
-            .keyboardShortcut(.defaultAction)
-            .disabled(s.nextID == nil).probe("pop.start")
+    /// 没选下一轮时没有可开始的，点列表里的专注力图标就行
+    @ViewBuilder private var startButton: some View {
+        if s.nextID != nil {
+            Button("开始专注 \(clockText)") { start() }
+                .buttonStyle(ActionStyle(primary: true))
+                .keyboardShortcut(.defaultAction).probe("pop.start")
+        } else if !s.items.isEmpty {
+            Text("点任务最左边就开始").font(.system(size: 12)).foregroundStyle(.secondary).padding(.trailing, 6)
+        }
     }
 
     private var clockText: String { "\(Int(s.workMinutes)) 分钟" }
     private var restText: String { s.restMinutes < 1 ? "\(Int(s.restMinutes * 60)) 秒" : "\(Int(s.restMinutes)) 分钟" }
+
+    /// 提前结束之后：没另选就接着做刚才那个
+    private func again() {
+        if s.nextID == nil, let main = engine.main { model.act { $0.play(main.id, sub: $0.mainSub?.id) }; close() } else { start() }
+    }
 
     private func start() {
         model.act { $0.startClock(now: Date()) }
@@ -353,6 +362,7 @@ struct ItemRow: View {
     @ObservedObject var model: AppModel
     let item: Item
     let isNext: Bool
+    var close: () -> Void
 
     @SwiftUI.State private var hovering = false
     @SwiftUI.State private var hint: String?
@@ -364,10 +374,12 @@ struct ItemRow: View {
 
     var body: some View {
         let state = TaskState(model: model, item: item)
+        // 时间到了还没结束，这时是替休息之后选；其余时候点一下就专注它
+        let choosing = model.state.phase == .overtime
         HStack(spacing: 10) {
-            BallButton(ball: isNext ? .next : model.ball(item), left: model.progress, glyph: isNext ? Icon.ignore : Icon.focus,
-                       hint: model.state.phase == .running ? "专注：现在就换到它" : isNext ? "不选它了" : "专注：下一轮做它", near: hovering, say: $hint) {
-                act { $0.chooseMain(item.id) }
+            BallButton(ball: isNext ? .next : model.ball(item), left: model.progress, glyph: choosing && isNext ? Icon.ignore : Icon.focus,
+                       hint: !choosing ? model.playHint : isNext ? "不选它了" : "专注：下一轮做它", near: hovering, say: $hint) {
+                choosing ? act { $0.chooseMain(item.id) } : play()
             }
             .probe("pop.focus." + item.name)
             VStack(alignment: .leading, spacing: 2) {
@@ -404,6 +416,13 @@ struct ItemRow: View {
         }
     }
 
+    /// 正在专注就当场换过去；没在专注就马上开始一轮，和按“开始专注”一样收起小窗
+    private func play() {
+        let starts = model.state.phase != .running
+        act { e in if isNext { e.startClock(now: Date()) } else { e.play(item.id) } } // 选好的下一轮可能具体到子任务，照原样开始
+        if starts { close() }
+    }
+
     private func beginRename() {
         draft = item.name
         renaming = true
@@ -426,7 +445,7 @@ struct NoteField: View {
             TextField(label == nil ? "做到哪了？比如：倾向方案 A，还差确认数据量" : "比如：倾向方案 A，还差确认数据量", text: $text)
                 .textFieldStyle(.plain).font(.system(size: 13))
                 .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                .inset(Look.hollow)
         }
         .onAppear { text = item.note }
         .onChange(of: item.id) { text = item.note }
@@ -465,7 +484,7 @@ struct CaptureView: View {
                 }
                 .font(.system(size: 13))
                 .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                .inset(Look.hollow)
             }
             HStack(spacing: 8) {
                 Text("Esc 取消").font(.system(size: 11)).foregroundStyle(.secondary)
@@ -537,7 +556,7 @@ struct ChipStyle: ButtonStyle {
             .font(.system(size: 12, weight: on ? .semibold : .regular))
             .foregroundStyle(on ? Color.white : .primary)
             .padding(.horizontal, 9).padding(.vertical, 4)
-            .background(on ? tomato : Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+            .inset(on ? tomato : Look.hollow)
             .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.35)
             .contentShape(Rectangle())
     }
@@ -551,7 +570,7 @@ struct ActionStyle: ButtonStyle {
             .font(.system(size: 13, weight: primary ? .semibold : .regular)).monospacedDigit()
             .foregroundStyle(primary ? Color.white : .primary)
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(primary ? tomato : Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+            .inset(primary ? tomato : Look.hollow)
             .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.35)
             .contentShape(Rectangle())
     }

@@ -75,7 +75,7 @@ private struct IconLook: ButtonStyle {
         configuration.label.font(.system(size: 12, weight: .medium))
             .foregroundStyle(on ? Color.white : hovering ? .primary : .secondary)
             .frame(width: 28, height: 28)
-            .background(on ? tomato : Color.primary.opacity(hovering && enabled ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 7))
+            .background(on ? tomato : Color.primary.opacity(hovering && enabled ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.3)
             .contentShape(Rectangle())
     }

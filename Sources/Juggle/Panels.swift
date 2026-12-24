@@ -34,9 +34,10 @@ final class FloatingPanel: NSPanel {
         let host = FirstClickHost(rootView: AnyView(
             view
                 .fixedSize()
+                .background(Look.glass)
                 .background(PanelBackground())
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.primary.opacity(0.1)))
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.primary.opacity(0.08)))
                 .onGeometryChange(for: CGSize.self, of: \.size) { [weak self] in self?.fit($0) }
         ))
         host.sizingOptions = []

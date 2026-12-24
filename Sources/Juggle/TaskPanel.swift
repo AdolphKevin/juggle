@@ -81,7 +81,7 @@ struct TaskPanelView: View {
                         }
                     }
                     .padding(.horizontal, 10).frame(height: 36)
-                    .background(section == x ? Look.chip : .clear, in: RoundedRectangle(cornerRadius: 7))
+                    .background { if section == x { Color.clear.card(Look.picked, radius: 10) } }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).probe("section." + "\(x)")
@@ -110,7 +110,7 @@ struct TaskPanelView: View {
                 if section != .done && section != .stray {
                     TextField(section == .later ? "＋ 记下以后做的，回车保存" : section == .plan ? "＋ 新建任务，先定在明天，回车保存" : "＋ 新建任务，回车保存", text: $draft)
                         .textFieldStyle(.plain).padding(.horizontal, 12).frame(height: 38)
-                        .background(Look.card, in: RoundedRectangle(cornerRadius: 8))
+                        .card()
                         .onSubmit(add).probe("newTask")
                 }
                 VStack(spacing: 5) {
@@ -171,7 +171,7 @@ struct TaskPanelView: View {
             stat("\(e.doneToday(model.now).count) 个", "今天完成")
         }
         .padding(.vertical, 12)
-        .background(Look.card, in: RoundedRectangle(cornerRadius: 9))
+        .card()
     }
 
     private func stat(_ value: String, _ label: String) -> some View {
@@ -214,9 +214,10 @@ struct TaskPanelView: View {
             .fixedSize() // 窗口窄时先截短任务名
         }
         .padding(.horizontal, 14).frame(height: 56).frame(maxWidth: 440)
-        .background(Look.card, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Look.line))
-        .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
+        .background {
+            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Look.card).shadow(color: Look.float, radius: 10, y: 4)
+            RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Look.line)
+        }
     }
 
     private var clock: String {
@@ -250,7 +251,7 @@ struct TaskPanelView: View {
     }
 
     private func column(_ content: some View) -> some View {
-        content.background(Look.card, in: RoundedRectangle(cornerRadius: 10)).padding(.vertical, 14).padding(.trailing, 14)
+        content.card(radius: 16).padding(.vertical, 14).padding(.trailing, 14)
     }
 }
 
@@ -284,7 +285,7 @@ struct TaskCard: View {
             TaskActions(model: model, item: item, done: done, say: $hint)
         }
         .padding(.leading, done ? 14 : 8).padding(.trailing, 10).padding(.vertical, 8).frame(minHeight: 52)
-        .background(on ? Look.cardOn : Look.card, in: RoundedRectangle(cornerRadius: 8))
+        .card(on ? Look.cardOn : Look.card)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture(perform: pick)
@@ -365,7 +366,7 @@ struct FocusButton: View {
         // 专注在它的子任务上时，任务也是红的，但点一下是改成专注整个任务
         let on = ball == .held && s.mainSubID == sub?.id
         BallButton(ball: ball, left: model.progress, glyph: on ? Icon.stop : Icon.focus,
-                   hint: on ? "结束专注" : ball == .held ? "专注：改成整个任务" : s.phase == .running ? "专注：现在就换到它" : "专注：马上开始", near: near, say: $say) {
+                   hint: on ? "结束专注" : ball == .held ? "专注：改成整个任务" : model.playHint, near: near, say: $say) {
             say = nil
             model.act { on ? $0.stop() : $0.play(item.id, sub: sub?.id) }
         }
@@ -432,7 +433,7 @@ struct StrayRow: View {
             }
         }
         .padding(.horizontal, 12).frame(minHeight: 50)
-        .background(Look.card, in: RoundedRectangle(cornerRadius: 8))
+        .card()
     }
 
     private func targets(_ claim: @escaping (Engine, UUID) -> Void) -> some View {
@@ -478,7 +479,7 @@ struct PanelButton: ButtonStyle {
             .font(.system(size: 13, weight: primary ? .semibold : .regular)).lineLimit(1)
             .foregroundStyle(primary ? .white : .primary)
             .padding(.horizontal, 11).padding(.vertical, 5)
-            .background(primary ? Look.solid : Look.chip, in: RoundedRectangle(cornerRadius: 6))
+            .inset(primary ? Look.solid : Look.chip)
             .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
             .contentShape(Rectangle())
     }

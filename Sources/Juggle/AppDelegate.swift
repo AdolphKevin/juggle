@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.setActivationPolicy(.accessory)
         installEditMenu()
+        Theme.choice.apply()
         try? Tool.place(from: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/juggle"))
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -258,13 +259,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private func showPanel() {
         hideClock()
         if tasksWindow == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 720),
-                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 748),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
             w.contentViewController = NSHostingController(rootView: TaskPanelView(model: model, hotKey: hotKey))
             w.title = "Juggle"
+            w.titlebarAppearsTransparent = true // 标题栏和下面同色，不留一条灰
+            w.titleVisibility = .hidden
             w.isReleasedWhenClosed = false
             w.delegate = self
-            w.setContentSize(NSSize(width: 1080, height: 720))
+            w.setContentSize(NSSize(width: 1080, height: 748))
             w.center()
             w.setFrameAutosaveName("tasks")
             tasksWindow = w

@@ -14,7 +14,7 @@ enum SelfTest {
     nonisolated static func start(_ d: AppDelegate) {
         setbuf(stdout, nil)
         let began = Date()
-        func clean() { for k in ["shortcut", "toneFocusEnd", "toneRestEnd", "toneFocusEndFile", "toneRestEndFile", Chime.volumeKey] { UserDefaults.standard.removeObject(forKey: k) } }
+        func clean() { for k in ["shortcut", "toneFocusEnd", "toneRestEnd", "toneFocusEndFile", "toneRestEndFile", Chime.volumeKey, Theme.key] { UserDefaults.standard.removeObject(forKey: k) } }
         Task { @MainActor in
             await pause(1.2)
             // 两段互不依赖，各用各的数据，可以同时跑
@@ -46,7 +46,8 @@ enum SelfTest {
             } else {
                 await run(d)
             }
-            clean()
+            // 几段共用一份偏好设置，只有这一段会改；别的段来清，会把它刚存的删掉
+            if ProcessInfo.processInfo.environment["JG_PART"] == "timeup" { clean() }
             print("\n通过 \(passed)，失败 \(failed)")
             // 真人敲的键、点的鼠标会混进来，这时的失败说明不了问题，要重跑
             let touched = [CGEventType.keyDown, .leftMouseDown].contains {
@@ -260,8 +261,8 @@ enum SelfTest {
         await tap("pop.settings", d.clockPanel)
         guard let w = d.tasksWindow, w.isVisible else { check("点齿轮打开设置", false); return }
         check("点齿轮，在任务面板里打开设置，小窗收起", !d.clockPanel.isVisible && m.section == .settings)
-        w.setContentSize(NSSize(width: 1080, height: 720)); await pause(0.4); shot(w, "20-settings-panel")
-        w.setContentSize(NSSize(width: 1080, height: 900)); await pause(0.4) // 够高才不用滚动，下面按位置点
+        w.setContentSize(NSSize(width: 1080, height: 748)); await pause(0.4); shot(w, "20-settings-panel")
+        w.setContentSize(NSSize(width: 1080, height: 928)); await pause(0.4) // 够高才不用滚动，下面按位置点
         shot(w, "20-settings")
         check("设置和任务用同样的分栏，计时条还在", Probe.frame("set.work.more") != nil && Probe.frame("set.agent.codex") != nil && Probe.frame("dock.start") != nil)
         await tap("set.work.more", w)
@@ -335,6 +336,18 @@ enum SelfTest {
         check("默认是手动结束", !m.state.autoEnd)
         await tap("set.end.auto", w)
         check("选自动结束，马上生效", m.state.autoEnd)
+
+        print("设置：主题")
+        let barLook = d.statusItem.button!.effectiveAppearance.name
+        func looks() -> [NSAppearance.Name?] { [w, d.clockPanel].map { $0!.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) } }
+        check("默认跟随系统", Theme.choice == .system && NSApp.appearance == nil)
+        await tap("set.theme.light", w); shot(w, "24-theme-light")
+        check("选浅色，面板和小窗一起变，存得住", looks() == [.aqua, .aqua] && Theme.choice == .light, "\(looks())")
+        await tap("set.theme.dark", w); shot(w, "24-theme-dark")
+        check("选深色，一起变", looks() == [.darkAqua, .darkAqua] && Theme.choice == .dark, "\(looks())")
+        check("菜单栏上的字不受影响", d.statusItem.button!.effectiveAppearance.name == barLook)
+        await tap("set.theme.system", w)
+        check("改回跟随系统", NSApp.appearance == nil && Theme.choice == .system)
 
         await tap("set.agent.codex", w)
         let hooks = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CODEX_HOME"]!).appendingPathComponent("hooks.json")
@@ -422,6 +435,25 @@ enum SelfTest {
         m.act { $0.endEarly(now: Date()) }
         d.hideClock(); w.close()
 
+        print("没在专注时，点小窗里的专注力图标")
+        func started(_ name: String) -> Bool { m.state.phase == .running && m.engine.main?.name == name && ["25:00  ", "24:59  ", "24:58  "].contains { bar() == $0 + name } }
+        check("先确认没在计时", m.state.phase == .between)
+        d.showClock(auto: true); await pause(0.4); shot(d.clockPanel, "25-idle")
+        await tap("pop.focus.metrics", d.clockPanel)
+        check("点一下就开始倒计时，小窗收起", started("metrics") && !d.clockPanel.isVisible, bar())
+        m.act { $0.endEarly(now: Date()) }; d.showClock(auto: true); await pause(0.4); shot(d.clockPanel, "25-ended-early")
+        await tap("pop.again", d.clockPanel)
+        check("提前结束后点接着做，还是刚才那个，重新计一轮", started("metrics") && !d.clockPanel.isVisible, bar())
+        m.act { $0.endEarly(now: Date()); $0.rest(now: Date()) }; d.showClock(auto: true); await pause(0.4)
+        let resting = m.state.phase == .resting
+        await tap("pop.focus.flowboard", d.clockPanel)
+        check("休息时点别的任务，不等休息完就开始", resting && started("flowboard"), bar())
+        m.act { $0.endEarly(now: Date()); $0.rest(now: Date()) }; fastForward(m, 301); await pause(0.4)
+        let ready = m.state.phase == .ready && m.engine.next?.name == "flowboard"; shot(d.clockPanel, "25-ready")
+        await tap("pop.focus.flowboard", d.clockPanel)
+        check("休息完点选好的那个，是开始，不是取消", ready && started("flowboard"), bar())
+        m.act { $0.endEarly(now: Date()) }; d.hideClock()
+
         print("没点开始，直接去 Agent 里说话")
         await knock("UserPromptSubmit", "k1", "/w/kb-unanswered")
         check("自动开始专注那件", m.state.phase == .running && bar().hasSuffix("  kb-unanswered") && !d.clockPanel.isVisible, bar())
@@ -494,13 +526,16 @@ enum SelfTest {
             for _ in 0..<12 { hover(n, w); await pause(0.03) }
             shot(w, file)
         }
-        w.setContentSize(NSSize(width: 1080, height: 720)); await pause(0.3)
+        w.setContentSize(NSSize(width: 1080, height: 748)); await pause(0.3)
         for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             w.appearance = NSAppearance(named: look); await pause(0.3); shot(w, "50-panel-" + name)
         }
+        w.appearance = NSAppearance(named: .aqua); await tap("hand.写上线说明", w); await pause(0.5)
+        if let sheet = w.attachedSheet { shot(sheet, "56-handoff-light"); w.endSheet(sheet); await pause(0.5) } else { check("弹出交给 Agent", false) }
+        w.appearance = NSAppearance(named: .darkAqua)
         for (i, n) in ["glance.metrics", "check.flowboard", "head.play.kb-unanswered", "hand.写上线说明", "release.画关系图"].enumerated() { await hovered(n, "51-hover-\(i)") }
         m.act { _ = $0.doNow("整理设计给同事") }; await pause(0.6); await hovered("dock.later", "53-insert-wide")
-        w.setContentSize(NSSize(width: 940, height: 640)); await pause(0.6); await hovered("glance.metrics", "52-small")
+        w.setContentSize(NSSize(width: 940, height: 668)); await pause(0.6); await hovered("glance.metrics", "52-small")
         await hovered("dock.later", "53-insert")
         m.act { $0.returnToMain(); $0.forgetRemoved() }
         for x in ["plan", "later", "done", "stray", "settings"] { await tap("section." + x, w); shot(w, "54-" + x) }

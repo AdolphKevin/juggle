@@ -2,21 +2,50 @@ import AppKit
 import SwiftUI
 import JuggleCore
 
-/// 任务面板的颜色，深浅各一套，跟着系统走
+/// 用浅色还是深色。默认跟着系统走
+enum Theme: String, CaseIterable {
+    case system = "跟随系统", light = "浅色", dark = "深色"
+
+    static let key = "theme"
+    static var choice: Theme { UserDefaults.standard.string(forKey: key).flatMap(Theme.init) ?? .system }
+
+    var icon: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max"
+        case .dark: return "moon"
+        }
+    }
+
+    /// 整个应用一起换，菜单栏上的字仍由系统按菜单栏的颜色定
+    func apply() { NSApp.appearance = self == .system ? nil : NSAppearance(named: self == .light ? .aqua : .darkAqua) }
+}
+
+/// 界面的颜色，深浅各一套。浅色是带一点暖的珍珠白，层次靠影子分，不靠灰底
 enum Look {
-    static let page = pair(0xF1F1F4, 0x0F0F14)
-    static let side = pair(0xE8E8EC, 0x1A1A20)
+    static let page = pair(0xFCFBFA, 0x0F0F14)
+    static let side = pair(0xF7F5F4, 0x1A1A20)
     static let card = pair(0xFFFFFF, 0x1D1D24)
-    static let cardOn = pair(0xFDF0ED, 0x2B2527)
-    static let field = pair(0xF1F1F4, 0x26272E)
-    static let chip = pair(0xE3E3E8, 0x30313A)
-    static let line = pair(0xDCDCE1, 0x30313A)
-    static let dim = pair(0x5E5E67, 0xA0A0AA)
+    static let cardOn = pair(0xFFF1ED, 0x2B2527)
+    static let field = pair(0xF8F6F5, 0x26272E)
+    static let chip = pair(0xF4F1EF, 0x30313A)
+    /// 小窗里的输入框和次要按钮：小窗深色时是半透明的，所以深色用一层薄白
+    static let hollow = pair(0xF3F0EE, 0xFFFFFF, 1, 0.08)
+    /// 左边选中的分类
+    static let picked = pair(0xFFFFFF, 0x30313A)
+    static let line = pair(0xEFEAE7, 0x30313A)
+    static let dim = pair(0x6F6661, 0xA0A0AA)
     static let red = pair(0xC23B26, 0xFF6652)
     static let solid = pair(0xC23B26, 0xC23B26)
-    static let play = pair(0xF9DDD7, 0x5A2429)
     static let wait = pair(0x8A4B00, 0xF0B35C)
     static let run = pair(0x1F5F9E, 0x7DB8F2)
+
+    /// 卡片底下的影子；深色靠明暗就分得开，不用
+    static let lift = pair(0x6B4636, 0x000000, 0.10, 0)
+    /// 浮在上面的计时条
+    static let float = pair(0x6B4636, 0x000000, 0.18, 0.15)
+    /// 小窗半透明，浅色下会透出桌面的灰，垫一层白
+    static let glass = pair(0xFFFEFD, 0x000000, 0.94, 0)
 
     // 番茄钟：深色下比浅色柔一点，没做满的外圈变暗，满的保持亮
     static let tom = pair(0xDD4B37, 0xE2614F)
@@ -25,11 +54,23 @@ enum Look {
     static let tomHand = pair(0xFFFFFF, 0xFFEEEA)
     static let tomLeaf = pair(0x4A9C55, 0x6FA878)
 
-    private static func pair(_ light: Int, _ dark: Int) -> Color {
-        func ns(_ v: Int) -> NSColor {
-            NSColor(srgbRed: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
+    private static func pair(_ light: Int, _ dark: Int, _ lightAlpha: CGFloat = 1, _ darkAlpha: CGFloat = 1) -> Color {
+        func ns(_ v: Int, _ alpha: CGFloat) -> NSColor {
+            NSColor(srgbRed: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: alpha)
         }
-        return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? ns(dark) : ns(light) })
+        return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? ns(dark, darkAlpha) : ns(light, lightAlpha) })
+    }
+}
+
+extension View {
+    /// 一张卡片。圆角和影子都从这里来
+    func card(_ fill: Color = Look.card, radius: CGFloat = 12) -> some View {
+        background { RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill).shadow(color: Look.lift, radius: 7, y: 2) }
+    }
+
+    /// 嵌在卡片里的输入框、小块，平的
+    func inset(_ fill: Color = Look.field, radius: CGFloat = 9) -> some View {
+        background(fill, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 }
 

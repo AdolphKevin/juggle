@@ -157,7 +157,7 @@ struct TaskDetail: View {
             if !done {
                 TextField("＋ 添加子任务，回车保存", text: $draft)
                     .textFieldStyle(.plain).padding(.horizontal, 10).frame(height: 34)
-                    .background(Look.field, in: RoundedRectangle(cornerRadius: 7))
+                    .inset()
                     .onSubmit { model.act { $0.addSub(item.id, draft) }; draft = "" }
                     .probe("newSub").padding(.top, 12)
             }
@@ -326,7 +326,7 @@ struct HandoffSheet: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("交代给它的话，发出前可以改").foregroundStyle(.secondary)
                 TextEditor(text: $prompt).font(.system(size: 13)).scrollContentBackground(.hidden).padding(6)
-                    .background(Look.field, in: RoundedRectangle(cornerRadius: 7)).frame(height: 160)
+                    .inset(Look.card).frame(height: 160)
             }
             Text(connected ? "它停下来时会显示“等你处理”。要不要算完成，由你来勾。" : "还没接入 \(Launcher.title(agent))，Juggle 不知道它什么时候停下。请先到设置里打开。")
                 .font(.system(size: 12)).foregroundStyle(connected ? Color.secondary : Look.wait)
@@ -341,7 +341,7 @@ struct HandoffSheet: View {
                 .keyboardShortcut(.defaultAction).disabled(dir.isEmpty || !connected || prompt.trimmed.isEmpty).probe("sheet.send")
             }
         }
-        .padding(22).frame(width: 500)
+        .padding(22).frame(width: 500).background(Look.page)
         .onAppear {
             dir = model.dirs(for: item).first ?? ""
             prompt = Waiting.brief(sub: sub.name, task: item.name, note: item.note)
