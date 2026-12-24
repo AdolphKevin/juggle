@@ -55,7 +55,7 @@ final class AppModel: ObservableObject {
         t.tolerance = 0.2
         RunLoop.main.add(t, forMode: .common)
         timer = t
-        if let missed { // 菜单栏图标就位后再弹
+        if let missed { // 菜单栏图标就位后再响
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in self?.onEvent(missed) }
         }
         missed = nil

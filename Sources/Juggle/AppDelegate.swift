@@ -210,11 +210,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     // MARK: 时间到
 
-    private func handle(_ event: EngineEvent) {
-        Chime.play(event == .restEnded ? .restEnd : .focusEnd)
-        // 正在打字记东西时不盖上去
-        if capturePanel == nil { showClock(auto: true) }
-    }
+    /// 只响铃，不弹小窗；菜单栏上的字会变，想看自己点开
+    private func handle(_ event: EngineEvent) { Chime.play(event == .restEnded ? .restEnd : .focusEnd) }
 
     // MARK: 右键菜单
 

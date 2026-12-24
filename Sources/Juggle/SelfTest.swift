@@ -136,7 +136,9 @@ enum SelfTest {
 
         print("时间到")
         fastForward(m, 17 * 60 + 1); await pause(0.5)
-        check("小窗自己落下来，但不抢键盘", d.clockPanel.isVisible && !d.clockPanel.isKeyWindow)
+        check("时间到，小窗不自己弹出来", !d.clockPanel.isVisible)
+        d.showClock(auto: true); await pause(0.4)
+        check("自动弹出的小窗不抢键盘", d.clockPanel.isVisible && !d.clockPanel.isKeyWindow)
         check("菜单栏变成时间到，还在计时", m.state.phase == .overtime && bar() == "时间到 +00:00  kb-unanswered", bar())
         check("metrics 4 轮没看，排最前", names().first == "metrics" && m.engine.unseen(m.engine.sortedItems[0]) == 4, "\(names())")
         check("专注力图标写着 4 轮没看，超时中的仍是当前专注", m.ball(m.engine.sortedItems[0]) == .away(4) && m.engine.main.map { m.ball($0) } == .held && Probe.frame("pop.held") != nil)
@@ -157,7 +159,8 @@ enum SelfTest {
 
         print("休息完")
         fastForward(m, 301); await pause(0.5)
-        check("小窗落下，等人按开始", d.clockPanel.isVisible && m.state.phase == .ready && bar() == "开始 metrics", bar())
+        check("小窗不弹出来，菜单栏等人按开始", !d.clockPanel.isVisible && m.state.phase == .ready && bar() == "开始 metrics", bar())
+        d.showClock(auto: true); await pause(0.4)
         shot(d.clockPanel, "08-ready")
         await tap("pop.start", d.clockPanel)
         check("按一下就开始，当前专注 metrics", m.state.phase == .running && barIs(24...25, "metrics"), bar())
@@ -241,9 +244,10 @@ enum SelfTest {
         await pause(0.3)
         check("时间到：不替你停下", ended && bar().hasPrefix("时间到 +00:0") && bar().hasSuffix("  kb-unanswered"), bar())
         check("时间到：正在响铃", Chime.playing?.isPlaying == true)
-        check("时间到：小窗落下，不抢键盘", d.clockPanel.isVisible && !d.clockPanel.isKeyWindow)
+        check("时间到：小窗不弹出来", !d.clockPanel.isVisible)
         await pause(2.1)
         check("超出的时间一秒一秒往上走", (2...4).contains(Int(bar().dropFirst(8).prefix(2)) ?? 0), bar())
+        d.showClock(auto: true); await pause(0.4)
         shot(d.clockPanel, "18-overtime")
         await tap("pop.rest", d.clockPanel)
         check("点结束并休息：马上开始休息，小窗收起", m.state.phase == .resting && bar().hasPrefix("休息 00:0") && !d.clockPanel.isVisible, bar())
@@ -251,6 +255,8 @@ enum SelfTest {
         let rested = await wait(9) { m.state.phase == .ready }
         await pause(0.3)
         check("休息完：再响一次，等人按开始", rested && Chime.playing !== first && Chime.playing?.isPlaying == true && bar() == "开始 kb-unanswered", bar())
+        check("休息完：小窗也不弹出来", !d.clockPanel.isVisible)
+        d.showClock(auto: true); await pause(0.4)
         shot(d.clockPanel, "19-rest-over")
         await pause(4)
         check("铃响完就停，之后不再出声", Chime.playing?.isPlaying == false && m.state.phase == .ready)
@@ -371,7 +377,7 @@ enum SelfTest {
         m.act { $0.setLengths(work: 0.05, rest: 0.1); $0.startClock(now: Date()) }
         let byItself = await wait(6) { m.state.phase == .resting }
         await pause(0.3)
-        check("到点自己开始休息，也响铃", byItself && bar().hasPrefix("休息 00:0") && Chime.playing?.isPlaying == true && d.clockPanel.isVisible, bar())
+        check("到点自己开始休息，也只响铃、不弹小窗", byItself && bar().hasPrefix("休息 00:0") && Chime.playing?.isPlaying == true && !d.clockPanel.isVisible, bar())
     }
 
     /// 试用反馈里的几条，按当时的步骤走一遍
@@ -448,7 +454,7 @@ enum SelfTest {
         let resting = m.state.phase == .resting
         await tap("pop.focus.flowboard", d.clockPanel)
         check("休息时点别的任务，不等休息完就开始", resting && started("flowboard"), bar())
-        m.act { $0.endEarly(now: Date()); $0.rest(now: Date()) }; fastForward(m, 301); await pause(0.4)
+        m.act { $0.endEarly(now: Date()); $0.rest(now: Date()) }; fastForward(m, 301); d.showClock(auto: true); await pause(0.4)
         let ready = m.state.phase == .ready && m.engine.next?.name == "flowboard"; shot(d.clockPanel, "25-ready")
         await tap("pop.focus.flowboard", d.clockPanel)
         check("休息完点选好的那个，是开始，不是取消", ready && started("flowboard"), bar())
