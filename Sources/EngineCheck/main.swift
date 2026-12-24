@@ -2,13 +2,14 @@ import Foundation
 import JuggleCore
 
 var failed = 0, passed = 0
-func check(_ what: String, _ ok: Bool) {
+func check(_ what: String, _ ok: Bool, _ got: @autoclosure () -> Any? = nil) {
     if ok { passed += 1 } else { failed += 1 }
-    print(ok ? "  ✓" : "  ✗ 失败：", what)
+    print(ok ? "  ✓" : "  ✗ 失败：", what, ok ? "" : got().map { "\($0)" } ?? "")
 }
 func scene(_ name: String, _ body: () -> Void) { print(name); body() }
 
-let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+// 放在一百年后：没给时间的动作用的是真实的现在，得一直早于这里的时间
+let t0 = Date(timeIntervalSince1970: 1_800_000_000 + 36_500 * 86400)
 func at(_ min: Double) -> Date { t0.addingTimeInterval(min * 60) }
 
 func fresh() -> (Engine, flow: UUID, kb: UUID, metrics: UUID) {
@@ -467,7 +468,7 @@ scene("番茄钟记在谁身上") {
     check("到点后点结束就去休息，之后不再累计", e.state.phase == .resting && sec(metrics, 60) == [52])
     check("下一轮默认接着做刚才的子任务", e.next?.id == metrics && e.nextSub?.id == b)
     e.play(kb, at: at(60)); e.play(metrics, at: at(70)); e.stop(at: at(75))
-    check("换任务各记各的；没指定子任务就记在任务上", sec(kb, 80) == [10] && e.task(metrics)!.toms.map { Int($0.seconds / 60) } == [5] && sec(metrics, 80) == [52, 5])
+    check("换任务各记各的；没指定子任务就记在任务上", sec(kb, 80) == [10] && e.ownToms(e.task(metrics)!).map { Int($0.seconds / 60) } == [5] && sec(metrics, 80) == [52, 5])
     e.play(kb, at: at(90)); e.stop(at: at(90.5))
     check("不到一分钟不画", e.dials(e.task(kb)!, now: at(91)).count == 1)
     e.play(metrics, sub: a, at: at(100)); e.setSub(metrics, a, done: true, at: at(105))
@@ -475,7 +476,7 @@ scene("番茄钟记在谁身上") {
     e.removeSub(metrics, b, at: at(106))
     check("删掉子任务，专注过的时间留在任务上", e.task(metrics)!.subs.count == 1 && sec(metrics, 106)[0] == 52)
     e.removeItem(metrics, at: at(110))
-    check("完成任务时，正在走的时间也记进去", e.state.done.last!.item.toms.reduce(0) { $0 + $1.seconds } == (42 + 5 + 5) * 60)
+    check("完成任务时，正在走的时间也记进去", e.ownToms(e.state.done.last!.item).reduce(0) { $0 + $1.seconds } == (42 + 5 + 5) * 60)
     e.undoRemove(at: at(112)); check("撤销后接着算", sec(metrics, 115).last == 10 + 3)
 }
 
@@ -486,7 +487,7 @@ scene("番茄钟：插入任务、合盖、提前结束") {
     check("插入任务的时间记给它，不算当前专注的", sec(e.item(kb)!, 30) == 13 && sec(e.state.done[0].item, 30) == 7)
     check("总时长还是一整段", e.focusToday(at(30)) == 20 * 60)
     let (g, _, k2, _) = fresh(); g.play(k2, at: t0); g.doNow("回邮件", at: at(5)); g.insertionToLater(at: at(9))
-    check("改成稍后做，时间跟着走", g.state.later[0].toms.map { $0.seconds } == [240])
+    check("改成稍后做，时间跟着走", g.ownToms(g.state.later[0]).map { $0.seconds } == [240])
     let (h, _, k3, _) = fresh(); h.play(k3, at: t0); _ = tick(h, 145)
     check("合盖睡着的不算", h.toms(h.item(k3)!, now: at(146)).map { Int($0.seconds / 60) } == [26])
 }
@@ -503,7 +504,7 @@ scene("日期与重复") {
     e.setRemind(kb, now.addingTimeInterval(3600)); let s = e.addSub(kb, "列出来")!; e.addSub(kb, "写成文档", suggestedBy: "claude")
     e.setSub(kb, s, done: true, at: now); e.removeItem(kb, at: now)
     let n = e.state.later.last
-    check("完成后排好下一次，子任务从头来，没加入的建议不带", n?.due == "2027-01-24" && n?.subs.map(\.name) == ["列出来"] && n?.subs[0].done == false && n?.toms == [] && n?.repeats == .month)
+    check("完成后排好下一次，子任务从头来，没加入的建议不带", n?.due == "2027-01-24" && n?.subs.map(\.name) == ["列出来"] && n?.subs[0].done == false && n.map(e.ownToms) == [] && n?.repeats == .month)
     check("提醒跟着挪", n?.remind.map(Engine.day) == "2027-01-24")
     e.undoRemove(at: now)
     check("撤销时，另起的下一次也撤掉", e.state.later.isEmpty && e.task(kb)?.subs[0].done == true)
@@ -621,10 +622,24 @@ scene("旧数据") {
             && old!.items.map(\.name) == column("items", "name") && old!.items.map(\.note) == column("items", "note")
             && old!.items.map(\.dirs) == (raw["items"] as! [[String: Any]]).map { $0["dirs"] as? [String] ?? [] }
             && old!.talks.map(\.id) == column("talks", "id") && old!.later.count == (raw["later"] as? [Any] ?? []).count
-            && old!.clockIndex == raw["clockIndex"] as? Int && old!.phase.rawValue == raw["phase"] as? String)
+            && old!.phase.rawValue == raw["phase"] as? String)
+        // 旧的 seenAt、clockIndex 都是数字；新的存盘里没有 clockIndex，也就不用比
+        if State.isOld(data), let old, let clock = raw["clockIndex"] as? Int {
+            let e = Engine(state: old), seen = (raw["items"] as! [[String: Any]]).map { $0["seenAt"] as? Int ?? 0 }
+            check("几轮没看，和原来一轮不差", zip(old.items, seen).allSatisfy { it, at in e.unseen(it) == (old.phase == .running && old.mainsThisClock.contains(it.id) ? 0 : max(0, clock - at)) })
+            func sum(_ v: Any?) -> Double { (v as? [[String: Any]] ?? []).reduce(0) { $0 + ($1["seconds"] as! Double) } }
+            let tasks = ["items", "later"].flatMap { raw[$0] as? [[String: Any]] ?? [] } + (raw["done"] as? [[String: Any]] ?? []).map { $0["item"] as! [String: Any] }
+            let all = tasks.reduce(0) { $0 + sum($1["toms"]) + ($1["subs"] as? [[String: Any]] ?? []).reduce(0) { $0 + sum($1["toms"]) } } + sum(raw["insertionToms"])
+            check("专注过的时间一秒不少", abs(old.focuses.reduce(0) { $0 + $1.seconds } - all) < 0.001)
+            check("每日总数原样留着", old.focusLog == raw["focusLog"] as? [String: Double] ?? [:])
+        }
         if old?.phase == .running { check("升级时正在进行的一轮，也算进今天的专注时间", old?.countingFrom == old?.start && old?.start != nil) }
     }
 }
+
+upgradeChecks()
+deviceChecks()
+randomChecks(0..<300)
 
 print("\n通过 \(passed)，失败 \(failed)")
 exit(failed == 0 ? 0 : 1)

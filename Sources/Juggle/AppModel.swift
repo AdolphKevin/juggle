@@ -38,6 +38,8 @@ final class AppModel: ObservableObject {
         if let data = try? Data(contentsOf: file) {
             if let decoded = try? JSONDecoder().decode(State.self, from: data) {
                 saved = decoded
+                // 旧格式读进来就升级了，旧版应用不认得新的，留一份原样的好退回去
+                if State.isOld(data) { try? data.write(to: dir.appendingPathComponent("state-before-sync.json"), options: .withoutOverwriting) }
             } else {
                 // 读不懂就留一份底，不覆盖掉
                 try? data.write(to: dir.appendingPathComponent("state-unreadable.json"))
@@ -47,7 +49,7 @@ final class AppModel: ObservableObject {
         state = saved
         drainInbox()
         missed = engine.tick(now: Date())
-        sync()
+        sync(ticking: true)
     }
 
     func startTicking() {
@@ -67,7 +69,7 @@ final class AppModel: ObservableObject {
         if date >= nextTitleCheck { nextTitleCheck = date.addingTimeInterval(5); refreshTitles() }
         let event = engine.tick(now: date)
         let reminded = !engine.takeReminders(date).isEmpty
-        if engine.state != state { sync() } // 过了零点，任务会按日期换地方
+        if engine.state != state { sync(ticking: true) } // 过了零点，任务会按日期换地方
         if let event { onEvent(event) }
         if reminded { onRemind(event != nil) }
     }
@@ -193,7 +195,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func sync() {
+    /// ticking：只是走时引起的，不是人动的
+    private func sync(ticking: Bool = false) {
+        engine.stamp(since: state, at: Date(), ticking: ticking)
         state = engine.state
         if let data = try? JSONEncoder().encode(state) { try? data.write(to: file, options: .atomic) }
     }

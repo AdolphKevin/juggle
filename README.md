@@ -132,4 +132,4 @@ Juggle 是一个 macOS 应用：任务面板里管理全部任务，菜单栏上
 - `./hookcheck.sh`：接入命令检查，用假的 Agent 进程和临时配置
 - `./selftest.sh`：界面自检，用独立数据，不碰正式数据
 
-计时和 Agent 状态的规则在 `Sources/JuggleCore/Engine.swift`，子任务、番茄钟、日期和派活的规则在 `Tasks.swift`。界面设计稿是 `docs/task-panel-design.html`。数据在 `~/Library/Application Support/Juggle/state.json`，不联网。
+计时和 Agent 状态的规则在 `Sources/JuggleCore/Engine.swift`，子任务、番茄钟、日期和派活的规则在 `Tasks.swift`。哪些数据可以给别的设备、两边都改了听谁的，在 `Shared.swift`；还没有接 iCloud。界面设计稿是 `docs/task-panel-design.html`。数据在 `~/Library/Application Support/Juggle/state.json`，不联网；旧格式第一次打开会升级，原样留在旁边的 `state-before-sync.json`。

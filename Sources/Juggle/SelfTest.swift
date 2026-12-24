@@ -261,6 +261,11 @@ enum SelfTest {
             for _ in 0..<Int(s * 10) { if ok() { return true }; await pause(0.1) }
             return ok()
         }
+        print("旧存盘升级")
+        let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["JUGGLE_HOME"]!)
+        let kept = try? Data(contentsOf: home.appendingPathComponent("state-before-sync.json")), now = try? Data(contentsOf: home.appendingPathComponent("state.json"))
+        check("升级前的原样留了一份，新的已经换了格式", kept.map(State.isOld) == true && now.map(State.isOld) == false)
+        check("几轮没看照旧", m.state.items.map(m.engine.unseen) == [1, 0, 3], "\(m.state.items.map(m.engine.unseen))")
         print("真的走到时间到")
         check("先在专注，没有声音", m.state.phase == .running && Chime.playing == nil && !d.clockPanel.isVisible)
         let ended = await wait(12) { m.state.phase == .overtime }

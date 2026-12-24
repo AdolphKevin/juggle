@@ -1,16 +1,34 @@
 import Foundation
 
-/// 在一轮里、某个任务或子任务上专注了多久。同一轮换来换去只累加，不另起一条
-public struct Tom: Codable, Equatable {
-    public var round: Int
+/// 不间断地专注在一件事上的一段。写下就不再改时长
+public struct Focus: Codable, Identifiable, Equatable {
+    public var id: UUID
+    /// 哪一轮里的
+    public var round: UUID
+    /// 记在哪个任务、哪个子任务名下
+    public var item: UUID?
+    public var sub: UUID?
     public var start: Date
     public var seconds: TimeInterval
     /// 这一轮定的时长，以后改了设置也不影响以前的
     public var length: TimeInterval
 
-    public init(round: Int, start: Date, seconds: TimeInterval, length: TimeInterval) {
-        self.round = round; self.start = start; self.seconds = seconds; self.length = length
-    }
+    public var end: Date { start.addingTimeInterval(seconds) }
+}
+
+/// 走完的一轮：哪一次开始的，那一次里的第几轮
+public struct Lap: Codable, Equatable {
+    public var round: UUID
+    public var n: Int
+    public var at: Date
+}
+
+/// 在一轮里、某个任务或子任务上一共专注了多久。同一轮换来换去只累加，不另起一条
+public struct Tom: Equatable {
+    public var round: UUID
+    public var start: Date
+    public var seconds: TimeInterval
+    public var length: TimeInterval
 }
 
 /// 界面上的一个番茄钟
@@ -37,11 +55,10 @@ public struct Sub: Codable, Identifiable, Equatable {
     public var queuedDir: String?
     /// 已经替你打开对话，还没等到它的第一声
     public var handedTo: String?
-    public var toms: [Tom] = []
     /// 归类过来的，名字还跟着对话的标题走；自己改过名就不跟了
     public var titleFrom: String?
 
-    public init(name: String) { self.name = name }
+    public init(id: UUID = UUID(), name: String) { self.id = id; self.name = name }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -51,7 +68,6 @@ public struct Sub: Codable, Identifiable, Equatable {
         suggestedBy = try c.decodeIfPresent(String.self, forKey: .suggestedBy)
         queuedDir = try c.decodeIfPresent(String.self, forKey: .queuedDir)
         handedTo = try c.decodeIfPresent(String.self, forKey: .handedTo)
-        toms = try c.decodeIfPresent([Tom].self, forKey: .toms) ?? []
         titleFrom = try c.decodeIfPresent(String.self, forKey: .titleFrom)
     }
 }
@@ -108,13 +124,10 @@ public extension Engine {
 
     func removeSub(_ item: UUID, _ sub: UUID, at now: Date = Date()) {
         leave(sub, now)
-        // 专注过的时间留在任务上，不跟着子任务一起没了
-        let toms = task(item)?.subs.first { $0.id == sub }?.toms ?? []
         release(item, sub)
-        edit(item) { it in
-            it.subs.removeAll { $0.id == sub }
-            for t in toms { Self.add(t, to: &it.toms) }
-        }
+        edit(item) { it in it.subs.removeAll { $0.id == sub } }
+        // 专注过的时间留在任务上，不跟着子任务一起没了
+        for i in state.focuses.indices where state.focuses[i].sub == sub { state.focuses[i].sub = nil }
     }
 
     private func leave(_ sub: UUID, _ now: Date) {
@@ -125,16 +138,20 @@ public extension Engine {
     func acceptSub(_ item: UUID, _ sub: UUID) { editSub(item, sub) { $0.suggestedBy = nil } }
 
     /// 稍后做的，挪进进行中；已经在进行中就不动
-    func bringIn(_ id: UUID) {
+    func bringIn(_ id: UUID, at now: Date = Date()) {
         guard let i = state.later.firstIndex(where: { $0.id == id }) else { return }
         var it = state.later.remove(at: i)
-        it.seenAt = state.clockIndex
+        it.seenAt = look(now)
+        it.placedAt = now
         state.items.append(it)
         claimByName()
     }
 
-    func putOff(_ id: UUID, at now: Date = Date()) {
-        guard let it = take(id, now) else { return }
+    func putOff(_ id: UUID, at now: Date = Date()) { putOff(id, now, placedAt: now) }
+
+    private func putOff(_ id: UUID, _ now: Date, placedAt: Date) {
+        guard var it = take(id, now) else { return }
+        it.placedAt = placedAt
         state.later.append(it)
     }
 
@@ -161,7 +178,7 @@ public extension Engine {
 
     /// 点播放：在计时就当场换过去，否则马上开始一轮
     func play(_ id: UUID, sub: UUID? = nil, at now: Date = Date()) {
-        bringIn(id)
+        bringIn(id, at: now)
         guard item(id) != nil else { return }
         if state.phase == .running {
             chooseMain(id, sub: sub, at: now)
@@ -188,45 +205,37 @@ public extension Engine {
 // MARK: - 番茄钟
 
 public extension Engine {
-    internal static func add(_ t: Tom, to list: inout [Tom]) {
-        if let i = list.lastIndex(where: { $0.round == t.round }) {
-            list[i].seconds += t.seconds
-            list[i].start = min(list[i].start, t.start)
-        } else {
-            list.append(t)
+    /// 同一轮的合成一个，按开始的先后排
+    private static func toms(_ list: [Focus]) -> [Tom] {
+        var out: [UUID: Tom] = [:]
+        for f in list {
+            var t = out[f.round] ?? Tom(round: f.round, start: f.start, seconds: 0, length: f.length)
+            t.seconds += f.seconds
+            t.start = min(t.start, f.start)
+            out[f.round] = t
         }
-    }
-
-    /// 把一段时间记到手上的东西：插入任务、子任务，或者任务本身
-    internal func credit(_ seconds: TimeInterval, from: Date) {
-        guard seconds > 0 else { return }
-        let t = Tom(round: state.round, start: from, seconds: seconds, length: state.roundLength)
-        if state.insertion != nil {
-            Self.add(t, to: &state.insertionToms)
-        } else if let id = state.mainID {
-            if let sub = mainSub?.id { editSub(id, sub) { Self.add(t, to: &$0.toms) } } else { edit(id) { Self.add(t, to: &$0.toms) } }
-        }
+        return out.values.sorted { $0.start < $1.start }
     }
 
     /// 正在走、还没记下来的那一段
-    private func running(_ now: Date) -> Tom? {
-        guard let from = state.countingFrom else { return nil }
-        return Tom(round: state.round, start: from, seconds: max(0, now.timeIntervalSince(from)), length: state.roundLength)
+    private func running(_ now: Date) -> Focus? {
+        guard let from = state.countingFrom, let round = state.round else { return nil }
+        return Focus(id: state.segment ?? round, round: round, item: state.insertionID ?? state.mainID,
+                     sub: state.insertion == nil ? state.mainSubID : nil, start: from,
+                     seconds: max(0, now.timeIntervalSince(from)), length: state.roundLength)
     }
 
-    /// 任务名下全部的，包括子任务上的；同一轮合成一个
-    func toms(_ item: Item, now: Date) -> [Tom] {
-        var all: [Tom] = []
-        for t in item.toms + item.subs.flatMap(\.toms) { Self.add(t, to: &all) }
-        if state.insertion == nil, state.mainID == item.id, let t = running(now) { Self.add(t, to: &all) }
-        return all.sorted { $0.round < $1.round }
+    /// 先挑再合：专注记录会越攒越多，不要每次都整份抄一遍
+    private func toms(_ now: Date, _ mine: (Focus) -> Bool) -> [Tom] {
+        Self.toms(state.focuses.filter(mine) + [running(now)].compactMap { $0 }.filter(mine))
     }
 
-    func toms(_ sub: Sub, now: Date) -> [Tom] {
-        var all = sub.toms
-        if state.insertion == nil, state.mainSubID == sub.id, let t = running(now) { Self.add(t, to: &all) }
-        return all
-    }
+    /// 任务名下全部的，包括子任务上的
+    func toms(_ item: Item, now: Date) -> [Tom] { toms(now) { $0.item == item.id } }
+    func toms(_ sub: Sub, now: Date) -> [Tom] { toms(now) { $0.sub == sub.id } }
+
+    /// 记下来的里面，没分到子任务的
+    func ownToms(_ item: Item) -> [Tom] { Self.toms(state.focuses.filter { $0.item == item.id && $0.sub == nil }) }
 
     func dials(_ item: Item, now: Date) -> [Dial] {
         dials(toms(item, now: now), live: state.countingFrom != nil && state.insertion == nil && state.mainID == item.id)
@@ -257,14 +266,10 @@ public extension Engine {
 
     /// 今天完整走了几轮。一轮分在几个任务上也算一轮
     func fullToday(_ now: Date) -> Int {
-        var all: [Tom] = []
-        for it in open + state.done.map(\.item) {
-            for t in it.toms + it.subs.flatMap(\.toms) { Self.add(t, to: &all) }
-        }
-        for t in state.insertionToms { Self.add(t, to: &all) }
-        if let t = running(now) { Self.add(t, to: &all) }
-        let today = all.filter { Calendar.current.isDate($0.start, inSameDayAs: now) }
-        return today.map { Int(($0.seconds + 0.5) / max(1, $0.length)) }.reduce(0, +)
+        let known = Set((open + state.done.map(\.item)).map(\.id) + [state.insertionID].compactMap { $0 }) // 删掉的不算
+        let from = Calendar.current.startOfDay(for: now).addingTimeInterval(-86400) // 跨过零点的一轮按开始那天算，往前多看一天
+        let all = state.focuses.filter { $0.start >= from && $0.item.map(known.contains) ?? false } + [running(now)].compactMap { $0 }
+        return Self.toms(all).filter { Calendar.current.isDate($0.start, inSameDayAs: now) }.map { Int(($0.seconds + 0.5) / max(1, $0.length)) }.reduce(0, +)
     }
 }
 
@@ -289,19 +294,21 @@ public extension Engine {
             if day == nil { it.repeats = nil } else { it.standAlone() } // 给它定了日期，就是当成单独的任务
         }
         guard let it = task(id), it.due != nil else { return }
-        if !isAhead(it, now) { bringIn(id); return }
+        if !isAhead(it, now) { bringIn(id, at: now); return }
         guard item(id) != nil, !(isClockOn && state.mainID == id) else { return }
         if state.tailID == id { state.tailID = nil }
         putOff(id, at: now)
     }
 
     /// 按日期归位。定在以后、手上也没在做的移出进行中；到了日子的自己回来。
-    /// 每天只放回一次，之后你又挪到稍后做的，就不再动它
+    /// 每天只放回一次，之后你又挪到稍后做的，就不再动它。
+    /// 归位的时间都算当天零点：各台设备算出来一样，也盖不过你当天自己挪的
     internal func arrange(_ now: Date) {
-        for it in state.items where isAhead(it, now) && ![state.mainID, state.nextID, state.tailID].contains(it.id) { putOff(it.id, at: now) }
+        let dawn = Calendar.current.startOfDay(for: now)
+        for it in state.items where isAhead(it, now) && ![state.mainID, state.nextID, state.tailID].contains(it.id) { putOff(it.id, now, placedAt: dawn) }
         let today = Self.day(now), last = state.arrangedOn ?? ""
         guard last != today else { return }
-        for it in state.later where it.due.map({ $0 <= today && $0 > last }) ?? false { bringIn(it.id) }
+        for it in state.later where it.due.map({ $0 <= today && $0 > last }) ?? false { bringIn(it.id, at: dawn) }
         state.arrangedOn = today
     }
 
@@ -337,11 +344,11 @@ public extension Engine {
     /// 重复任务完成后另起的下一次：番茄钟和子任务从头来
     internal func successor(of it: Item, now: Date) -> Item? {
         guard let r = it.repeats, let due = it.due else { return nil }
-        var n = Item(name: it.name, seenAt: state.clockIndex, dirs: it.dirs)
+        var n = Item(id: it.id.derived("next"), name: it.name, at: look(now), dirs: it.dirs)
         n.due = Self.nextDue(due, r, monthDay: it.monthDay, now: now)
         n.monthDay = it.monthDay
         n.repeats = r
-        n.subs = it.subs.filter { $0.suggestedBy == nil }.map { Sub(name: $0.name) }
+        n.subs = it.subs.filter { $0.suggestedBy == nil }.map { Sub(id: $0.id.derived("next sub"), name: $0.name) }
         if let at = it.remind, let a = Self.date(due), let b = Self.date(n.due!) {
             let cal = Calendar(identifier: .gregorian)
             n.remind = cal.date(byAdding: .day, value: cal.dateComponents([.day], from: a, to: b).day!, to: at)
@@ -401,7 +408,7 @@ public extension Engine {
 
     /// 派了出去就算动手了；定在以后的除外，仍等到那天
     private func engage(_ id: UUID, _ now: Date) {
-        if let it = task(id), !isAhead(it, now) { bringIn(id) }
+        if let it = task(id), !isAhead(it, now) { bringIn(id, at: now) }
     }
 
     /// 放着等 Agent 来取
