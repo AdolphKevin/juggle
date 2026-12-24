@@ -5,12 +5,11 @@ import JuggleHooks
 /// 任务面板：左边分类，中间任务，右边详情
 struct TaskPanelView: View {
     enum Section: String, CaseIterable {
-        case now = "进行中", wait = "等你处理", today = "今天", plan = "已安排", later = "稍后做", done = "已完成", stray = "未归类对话"
+        case now = "进行中", wait = "等你处理", plan = "已安排", later = "稍后做", done = "已完成", stray = "未归类对话"
         var icon: (name: String, color: Color) {
             switch self {
             case .now: return ("clock", .red)
             case .wait: return ("bell", .orange)
-            case .today: return ("sun.max", .green)
             case .plan: return ("calendar", .purple)
             case .later: return ("tray", .blue)
             case .done: return ("checkmark.circle", .green)
@@ -25,10 +24,10 @@ struct TaskPanelView: View {
     @SwiftUI.State private var section = Section.now
     @SwiftUI.State private var picked: UUID?
     @SwiftUI.State private var draft = ""
+    @SwiftUI.State private var dockHint: String?
 
     private var e: Engine { model.engine }
     private var s: JuggleCore.State { model.state }
-    private var today: String { Engine.day(model.now) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -42,7 +41,7 @@ struct TaskPanelView: View {
         }
         .font(.system(size: 13))
         .background(Look.page)
-        .frame(minWidth: 880, minHeight: 540)
+        .frame(minWidth: 940, minHeight: 540)
         .onAppear(perform: goToStrays).onChange(of: model.wantStrays) { goToStrays() }
         .alert("Juggle", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
             Button("知道了") { model.notice = nil }
@@ -61,10 +60,9 @@ struct TaskPanelView: View {
         func waits(_ it: Item) -> Bool { if case .waiting = e.status(it.id) { return true } else { return false } }
         switch x {
         case .now: return e.sortedItems // 最久没看的在前
-        case .wait: return e.sortedItems.filter(waits)
-        case .today: return e.open.filter { $0.due.map { $0 <= today } ?? false }.sorted { $0.due! < $1.due! }
-        case .plan: return e.open.filter { $0.due != nil }.sorted { $0.due! < $1.due! }
-        case .later: return s.later
+        case .wait: return (e.sortedItems + s.later).filter(waits)
+        case .plan: return s.later.filter { e.isAhead($0, model.now) }.sorted { $0.due! < $1.due! }
+        case .later: return s.later.filter { !e.isAhead($0, model.now) }
         case .done: return e.doneByDay(model.now).flatMap { $0.items.map(\.item) }
         case .stray: return []
         }
@@ -115,7 +113,7 @@ struct TaskPanelView: View {
                 Text(section.rawValue).font(.system(size: 21, weight: .semibold))
                 stats
                 if section != .done && section != .stray {
-                    TextField(section == .later ? "＋ 记下以后做的，回车保存" : "＋ 新建任务，回车保存", text: $draft)
+                    TextField(section == .later ? "＋ 记下以后做的，回车保存" : section == .plan ? "＋ 新建任务，先定在明天，回车保存" : "＋ 新建任务，回车保存", text: $draft)
                         .textFieldStyle(.plain).padding(.horizontal, 12).frame(height: 38)
                         .background(Look.card, in: RoundedRectangle(cornerRadius: 8))
                         .onSubmit(add).probe("newTask")
@@ -163,14 +161,14 @@ struct TaskPanelView: View {
                 picked = e.state.later.last?.id
             } else {
                 picked = e.addItem(name)
-                if section == .today || section == .plan, let picked { e.setDue(picked, Engine.day(Date())) }
+                if section == .plan, let picked { e.setDue(picked, Engine.day(Calendar.current.date(byAdding: .day, value: 1, to: Date())!)) }
             }
         }
         if section == .wait { section = .now }
     }
 
     private var stats: some View {
-        let waiting = s.talks.filter { $0.isWaiting && e.owner(session: $0.id, dir: $0.dir) != nil }.count
+        let waiting = s.talks.filter { $0.isWaiting && e.owner(of: $0) != nil }.count
         return HStack(spacing: 0) {
             stat(model.focusToday, "今天专注")
             stat("\(e.fullToday(model.now)) 轮", "今天完整")
@@ -193,23 +191,31 @@ struct TaskPanelView: View {
 
     private var dock: some View {
         HStack(spacing: 12) {
-            Text(clock).font(.system(size: 19, weight: .semibold)).monospacedDigit().foregroundStyle(Look.red)
+            if s.phase == .running && s.insertion != nil {
+                CheckButton(hint: "完成", say: $dockHint) { model.act { $0.returnToMain() } }.padding(.leading, -6).padding(.trailing, -6).probe("dock.return")
+            }
+            Text(clock).font(.system(size: 19, weight: .semibold)).monospacedDigit().foregroundStyle(Look.red).fixedSize()
             VStack(alignment: .leading, spacing: 1) {
                 Text(dockTitle.0).lineLimit(1)
-                Text(dockTitle.1).font(.system(size: 12)).foregroundStyle(Look.dim).lineLimit(1)
+                Text(dockTitle.1).font(.system(size: 12)).foregroundStyle(Look.dim).lineLimit(1).explained(by: dockHint)
             }
             Spacer(minLength: 8)
-            switch s.phase {
-            case .running:
-                if s.insertion != nil { Button("完成并返回") { model.act { $0.returnToMain() } }.buttonStyle(PanelButton()) }
-                Button("提前结束") { model.act { $0.stop() } }.buttonStyle(PanelButton()).probe("dock.stop")
-            case .overtime:
-                Button("结束并休息") { model.act { $0.stop() } }.buttonStyle(PanelButton(primary: true)).probe("dock.stop")
-            case .between, .resting, .ready:
-                if let next = e.next {
-                    Button("开始专注") { model.act { $0.play(next.id, sub: $0.nextSub?.id) } }.buttonStyle(PanelButton(primary: true)).probe("dock.start")
+            Group {
+                switch s.phase {
+                case .running:
+                    if s.insertion != nil {
+                        IconButton(icon: Icon.later, hint: "稍后做", say: $dockHint) { model.act { $0.insertionToLater() } }.probe("dock.later")
+                    }
+                    Button("提前结束") { model.act { $0.stop() } }.buttonStyle(PanelButton()).probe("dock.stop")
+                case .overtime:
+                    Button("结束并休息") { model.act { $0.stop() } }.buttonStyle(PanelButton(primary: true)).probe("dock.stop")
+                case .between, .resting, .ready:
+                    if let next = e.next {
+                        Button("开始专注") { model.act { $0.play(next.id, sub: $0.nextSub?.id) } }.buttonStyle(PanelButton(primary: true)).probe("dock.start")
+                    }
                 }
             }
+            .fixedSize() // 窗口窄时先截短任务名
         }
         .padding(.horizontal, 14).frame(height: 56).frame(maxWidth: 440)
         .background(Look.card, in: RoundedRectangle(cornerRadius: 12))
@@ -239,7 +245,7 @@ struct TaskPanelView: View {
 
     @ViewBuilder private var detail: some View {
         if section != .stray, let it = shown {
-            TaskDetail(model: model, item: it, done: e.task(it.id) == nil).id(it.id)
+            TaskDetail(model: model, item: it, done: e.task(it.id) == nil, stay: { picked = it.id }).id(it.id)
                 .background(Look.card, in: RoundedRectangle(cornerRadius: 10))
                 .padding(.vertical, 14).padding(.trailing, 14)
         } else {
@@ -260,45 +266,35 @@ struct TaskCard: View {
 
     @SwiftUI.State private var renaming = false
     @SwiftUI.State private var deleting = false
+    @SwiftUI.State private var hint: String?
 
     private var e: Engine { model.engine }
     private var active: Bool { !done && e.item(item.id) != nil }
-    private var isMain: Bool { e.isClockOn && model.state.mainID == item.id }
 
     var body: some View {
-        HStack(spacing: 8) {
-            CheckButton(on: done, name: item.name) { model.toggle(item, done: done) }.probe("check." + item.name)
-            if !done { PlayButton(model: model, item: item.id, sub: nil).probe("play." + item.name) }
+        HStack(spacing: 6) {
+            TaskCheck(model: model, item: item, done: done, say: $hint)
             VStack(alignment: .leading, spacing: 3) {
                 EditableName(name: item.name, size: 14, struck: done, editing: $renaming) { n in model.act { $0.rename(item.id, to: n) } }
-                let dials = e.dials(item, now: model.now), plan = Days.plan(item, now: model.now)
-                if !dials.isEmpty || !plan.isEmpty {
-                    HStack(spacing: 10) {
-                        if !dials.isEmpty { DialRow(dials: dials) }
-                        if !plan.isEmpty { Text(plan).font(.system(size: 12)).foregroundStyle(isDue ? Look.red : Look.dim).lineLimit(1) }
-                    }
-                }
+                TaskLine(model: model, item: item, done: done, doneAt: doneAt).explained(by: hint)
+                record
             }
-            Spacer(minLength: 8)
-            if !done { side }
-            if let doneAt { Text(Days.clock(doneAt)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim) }
-            if active {
-                UnseenDot(unseen: e.unseen(item), on: isMain)
-                let fresh = e.unseen(item) == 0 && !e.talks(of: item.id).contains(where: \.isWaiting)
-                Button("看过了") { withAnimation(.snappy) { model.act { $0.glance(item.id) } } }
-                    .buttonStyle(PanelButton(small: true)).disabled(fresh).help("知道进展了，先放着").probe("glance." + item.name)
-            }
+            Spacer(minLength: 0)
+            if active { UnseenDot(unseen: e.unseen(item), on: e.isClockOn && model.state.mainID == item.id).padding(.trailing, -4) }
+            TaskActions(model: model, item: item, done: done, say: $hint)
         }
-        .padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 48)
+        .padding(.leading, 6).padding(.trailing, 12).padding(.vertical, 8).frame(minHeight: 48)
         .background(on ? Look.cardOn : Look.card, in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
         .onTapGesture(perform: pick)
         .contextMenu {
             if !done {
                 Button("改名") { renaming = true }
-                if model.state.items.contains(where: { $0.id == item.id }) {
+                if active {
                     Button("看过了") { model.act { $0.glance(item.id) } }
                     Button("放到稍后做") { model.act { $0.putOff(item.id) } }
+                } else if e.isAhead(item, model.now) {
+                    Button("改到今天") { model.act { $0.setDue(item.id, Engine.day(Date())) } }
                 } else {
                     Button("加入进行中") { model.act { $0.bringIn(item.id) } }
                 }
@@ -318,19 +314,89 @@ struct TaskCard: View {
 
     private var isDue: Bool { !done && item.due.map { $0 <= Engine.day(model.now) } ?? false }
 
-    private var side: some View {
+    /// 番茄钟、子任务做了几个、日期
+    @ViewBuilder private var record: some View {
+        let dials = e.dials(item, now: model.now), plan = Days.plan(item, now: model.now)
         let real = item.subs.filter { $0.suggestedBy == nil }
-        let talks = e.talks(of: item.id)
-        let waiting = talks.filter(\.isWaiting).count, running = talks.filter(\.running).count
-        let unseen = e.unseen(item)
-        let state = isMain ? "当前专注" : model.state.later.contains { $0.id == item.id } ? "" : unseen == 0 ? "刚看过" : "\(unseen) 轮没看"
-        let count = real.isEmpty ? "" : "\(real.filter(\.done).count)/\(real.count)"
-        return VStack(alignment: .trailing, spacing: 2) {
-            if waiting > 0 { Text("\(waiting) 个等你处理").foregroundStyle(Look.wait) }
-            else if running > 0 { Text("\(running) 个 AI 处理中").foregroundStyle(Look.run) }
-            Text([state, count].filter { !$0.isEmpty }.joined(separator: " · ")).foregroundStyle(isMain ? Look.red : Look.dim)
+        if !dials.isEmpty || !plan.isEmpty || !real.isEmpty {
+            HStack(spacing: 10) {
+                if !dials.isEmpty { DialRow(dials: dials) }
+                if !real.isEmpty { Text("子任务 \(real.filter(\.done).count)/\(real.count)").foregroundStyle(Look.dim).fixedSize() }
+                if !plan.isEmpty { Text(plan).foregroundStyle(isDue ? Look.red : Look.dim) }
+            }
+            .font(.system(size: 12)).monospacedDigit().lineLimit(1)
         }
-        .font(.system(size: 12)).monospacedDigit().lineLimit(1).fixedSize()
+    }
+}
+
+// MARK: - 对一个任务能做的事，列表和详情里一样：最左边完成，右边看过了、专注
+
+struct TaskCheck: View {
+    @ObservedObject var model: AppModel
+    let item: Item
+    let done: Bool
+    @Binding var say: String?
+    /// 自检时用来区分是列表里的还是详情里的
+    var tag = ""
+
+    var body: some View {
+        CheckButton(on: done, hint: done ? "放回进行中" : "完成这个任务", say: $say) { say = nil; model.toggle(item, done: done) }.probe(tag + "check." + item.name)
+    }
+}
+
+struct TaskActions: View {
+    @ObservedObject var model: AppModel
+    let item: Item
+    let done: Bool
+    @Binding var say: String?
+    var tag = ""
+
+    var body: some View {
+        let state = TaskState(model: model, item: item)
+        HStack(spacing: 2) {
+            if !done {
+                if model.engine.item(item.id) != nil || state.waiting != nil {
+                    IconButton(icon: Icon.glance, hint: "看过了：知道进展，先放着", say: $say) { say = nil; withAnimation(.snappy) { model.act { $0.glance(item.id) } } }
+                        .disabled(!state.needsLook).probe(tag + "glance." + item.name)
+                }
+                FocusButton(model: model, item: item.id, sub: nil, say: $say).probe(tag + "play." + item.name)
+            }
+        }
+    }
+}
+
+/// 播放：专注它；正在专注它时变成红底的停止
+struct FocusButton: View {
+    @ObservedObject var model: AppModel
+    let item: UUID
+    let sub: UUID?
+    @Binding var say: String?
+
+    var body: some View {
+        let s = model.state
+        let on = model.engine.isClockOn && s.insertion == nil && s.mainID == item && s.mainSubID == sub
+        IconButton(icon: on ? Icon.stop : Icon.focus, hint: on ? "结束专注" : s.phase == .running ? "专注：现在就换到它" : "专注：马上开始", on: on, say: $say) {
+            say = nil
+            model.act { on ? $0.stop() : $0.play(item, sub: sub) }
+        }
+    }
+}
+
+/// 名字下面的小字。进行中的和小窗里写的一样
+struct TaskLine: View {
+    @ObservedObject var model: AppModel
+    let item: Item
+    let done: Bool
+    var doneAt: Date?
+    var showWords = true
+
+    var body: some View {
+        if done {
+            Text(doneAt.map { Days.clock($0) + " 完成" } ?? "已完成").font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim)
+        } else {
+            let e = model.engine
+            StateLine(model: model, item: item, place: e.item(item.id) != nil ? nil : e.isAhead(item, model.now) ? "已安排" : "稍后做", inPanel: true, showWords: showWords)
+        }
     }
 }
 
@@ -350,23 +416,29 @@ struct StrayRow: View {
     @ObservedObject var model: AppModel
     let stray: Unclaimed
 
+    @SwiftUI.State private var hint: String?
+
+    private func act(_ change: @escaping (Engine) -> Void) { hint = nil; withAnimation(.snappy) { model.act(change) } }
+
     var body: some View {
         let dir = (stray.dir as NSString).lastPathComponent
         HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(stray.title.isEmpty ? dir : stray.title.shortName).font(.system(size: 14)).lineLimit(1)
-                if !stray.title.isEmpty { Text(dir).font(.system(size: 12)).foregroundStyle(Look.dim).lineLimit(1).truncationMode(.middle) }
+                Text(stray.title.isEmpty ? (stray.dir as NSString).abbreviatingWithTildeInPath : dir)
+                    .font(.system(size: 12)).foregroundStyle(Look.dim).lineLimit(1).truncationMode(.middle).explained(by: hint)
             }
             .help(stray.title.isEmpty ? stray.dir : stray.title + "\n" + stray.dir)
             Spacer(minLength: 8)
-            Menu("归到…") {
-                SwiftUI.Section("这个目录的对话都归到") { targets { $0.claim(dir: stray.dir, to: $1) } }
-                SwiftUI.Section("只把这个对话归到") { targets { $0.claim(session: stray.session, to: $1) } }
+            HStack(spacing: 2) {
+                IconButton(icon: Icon.add, hint: "加入进行中", say: $hint) { act { $0.attendRecent($0.promote(dir: stray.dir), now: Date()) } }.probe("promote." + dir)
+                IconMenu(icon: Icon.move, hint: "归到已有的任务", say: $hint) {
+                    SwiftUI.Section("这个目录的对话都归到") { targets { $0.claim(dir: stray.dir, to: $1) } }
+                    SwiftUI.Section("只把这个对话归到") { targets { $0.claim(session: stray.session, to: $1) } }
+                }
+                .disabled(model.state.items.isEmpty).probe("move." + dir)
+                IconButton(icon: Icon.ignore, hint: "忽略这个目录", say: $hint) { act { $0.ignore(dir: stray.dir) } }.probe("ignore." + dir)
             }
-            .menuStyle(.button).buttonStyle(PanelButton()).menuIndicator(.hidden).fixedSize().disabled(model.state.items.isEmpty)
-            Button("加入进行中") { withAnimation(.snappy) { model.act { $0.attendRecent($0.promote(dir: stray.dir), now: Date()) } } }
-                .buttonStyle(PanelButton()).probe("promote." + dir)
-            Button("忽略") { withAnimation(.snappy) { model.act { $0.ignore(dir: stray.dir) } } }.buttonStyle(PanelButton())
         }
         .padding(.horizontal, 12).frame(minHeight: 50)
         .background(Look.card, in: RoundedRectangle(cornerRadius: 8))
@@ -374,48 +446,12 @@ struct StrayRow: View {
 
     private func targets(_ claim: @escaping (Engine, UUID) -> Void) -> some View {
         ForEach(model.state.items) { it in
-            Button(it.name) { withAnimation(.snappy) { model.act { claim($0, it.id); $0.attendRecent(it.id, now: Date()) } } }
+            Button(it.name) { act { claim($0, it.id); $0.attendRecent(it.id, now: Date()) } }
         }
     }
 }
 
 // MARK: - 小零件
-
-struct CheckButton: View {
-    let on: Bool
-    let name: String
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                Circle().fill(on ? Look.dim : .clear)
-                Circle().strokeBorder(Look.dim, lineWidth: 1.5)
-                if on { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Look.card) }
-            }
-            .frame(width: 18, height: 18).contentShape(Rectangle().inset(by: -4))
-        }
-        .buttonStyle(.plain).help(on ? "放回" : "完成").accessibilityLabel((on ? "放回：" : "完成：") + name)
-    }
-}
-
-struct PlayButton: View {
-    @ObservedObject var model: AppModel
-    let item: UUID
-    let sub: UUID?
-
-    private var on: Bool { model.engine.isClockOn && model.state.insertion == nil && model.state.mainID == item && model.state.mainSubID == sub }
-
-    var body: some View {
-        Button { model.act { on ? $0.stop() : $0.play(item, sub: sub) } } label: {
-            Image(systemName: on ? "stop.fill" : "play.fill").font(.system(size: on ? 7 : 8))
-                .foregroundStyle(on ? .white : Look.red).offset(x: on ? 0 : 0.5)
-                .frame(width: 18, height: 18).background(on ? Look.solid : Look.play, in: Circle())
-                .contentShape(Rectangle().inset(by: -4))
-        }
-        .buttonStyle(.plain).help(on ? "结束专注" : "专注这个").accessibilityLabel(on ? "结束专注" : "专注这个")
-    }
-}
 
 /// 平时是文字，改名时变输入框：回车保存，Esc 或点别处取消
 struct EditableName: View {
@@ -445,13 +481,12 @@ struct EditableName: View {
 
 struct PanelButton: ButtonStyle {
     var primary = false
-    var small = false
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: small ? 12 : 13, weight: primary ? .semibold : .regular)).lineLimit(1)
+            .font(.system(size: 13, weight: primary ? .semibold : .regular)).lineLimit(1)
             .foregroundStyle(primary ? .white : .primary)
-            .padding(.horizontal, small ? 9 : 11).padding(.vertical, small ? 3 : 5)
+            .padding(.horizontal, 11).padding(.vertical, 5)
             .background(primary ? Look.solid : Look.chip, in: RoundedRectangle(cornerRadius: 6))
             .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
             .contentShape(Rectangle())

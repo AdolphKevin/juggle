@@ -415,6 +415,57 @@ scene("日期与重复") {
     e.setDue(kb, nil); check("清掉日期，重复也清掉", e.task(kb)?.repeats == nil)
 }
 
+scene("进行中只放今天要做的") {
+    let day0 = Engine.dayDate("2026-12-24")!
+    func on(_ days: Int, _ min: Double = 0) -> Date { day0.addingTimeInterval(Double(days) * 86400 + min * 60) }
+    func due(_ days: Int) -> String { Engine.day(on(days)) }
+    func now(_ e: Engine) -> Set<String> { Set(e.state.items.map(\.name)) }
+    let all: Set = ["flowboard", "kb-unanswered", "metrics"]
+    var (e, flow, kb, metrics) = fresh(); _ = e.tick(now: on(0))
+    check("没定日期的都在进行中", now(e) == all)
+    e.setDue(flow, due(0), now: on(0)); e.setDue(kb, due(-1), now: on(0)); e.setDue(metrics, due(1), now: on(0))
+    check("定在今天的、过期没做的留下，定在明天的移走", now(e) == ["flowboard", "kb-unanswered"] && e.task(metrics) != nil && e.isAhead(e.task(metrics)!, on(0)))
+    _ = e.tick(now: on(0, 600)); check("当天一直不回来", now(e) == ["flowboard", "kb-unanswered"])
+    _ = e.tick(now: on(1)); check("到了那天自己回来", now(e) == all)
+    e.putOff(metrics, at: on(1)); _ = e.tick(now: on(1, 5)); _ = e.tick(now: on(2))
+    check("你又挪到稍后做的，不再自己跑回来", e.item(metrics) == nil && e.task(metrics)?.due == due(1))
+    e.setDue(metrics, due(2), now: on(2)); check("改成今天就回来", e.item(metrics) != nil)
+
+    (e, flow, kb, metrics) = fresh(); _ = e.tick(now: on(0))
+    e.setDue(metrics, due(3), now: on(0)); e.setDue(kb, due(5), now: on(0))
+    let back = try! JSONDecoder().decode(State.self, from: JSONEncoder().encode(e.state)); let f = Engine(state: back)
+    _ = f.tick(now: on(4)); check("几天没开，过了日子的也会回来，没到的不回", now(f) == ["flowboard", "metrics"])
+    e.setDue(kb, nil, now: on(0)); _ = e.tick(now: on(6)); check("清掉日期就是稍后做，不会自己进来", now(e) == ["flowboard", "metrics"] && e.task(kb)?.due == nil)
+
+    (e, flow, kb, metrics) = fresh(); _ = e.tick(now: on(0))
+    e.play(kb, at: on(0)); e.setDue(kb, due(1), now: on(0, 5)); _ = e.tick(now: on(0, 6))
+    check("正在专注的改到明天，这一轮照常", e.main?.id == kb && e.state.phase == .running)
+    e.play(flow, at: on(0, 10)); _ = e.tick(now: on(0, 11))
+    check("换到别的任务后才移走，时间还在", now(e) == ["flowboard", "metrics"] && e.toms(e.task(kb)!, now: on(0, 11)).map(\.seconds) == [600])
+    e.stop(at: on(0, 20)); e.play(kb, at: on(0, 21)); _ = e.tick(now: on(0, 22))
+    check("想提前做，点播放就行", e.main?.id == kb)
+    _ = e.tick(now: on(0, 46)); e.stop(at: on(0, 47)); _ = e.tick(now: on(0, 48))
+    check("休息时不替你接着选明天的，但还能自己选", e.state.phase == .resting && e.state.nextID == nil && e.item(kb) != nil)
+    e.setDue(flow, due(1), now: on(0, 49)); check("没在专注时改到明天，马上移走", e.item(flow) == nil)
+
+    (e, flow, kb, metrics) = fresh(); _ = e.tick(now: on(0))
+    e.claim(dir: "/w/m", to: metrics); e.setDue(metrics, due(1), now: on(0)); e.play(kb, at: on(0))
+    e.agentSaid(session: "m", agent: "claude", dir: "/w/m", at: on(0, 1))
+    check("在它的对话里说话，就回来专注它，不会变成没归类", e.main?.id == metrics && e.unclaimed(on(0, 1)).isEmpty)
+    e.play(kb, at: on(0, 2)); _ = e.tick(now: on(0, 3)); e.agentStopped(session: "m", agent: "claude", dir: "/w/m", text: "好了", at: on(0, 4))
+    check("走开后又移走，对话还算它的，停下来仍是等你处理", e.item(metrics) == nil && e.status(metrics) == .waiting(since: on(0, 4), text: "好了") && e.unclaimed(on(0, 4)).isEmpty)
+    let x = e.addSub(metrics, "整理清单")!; e.queue(metrics, x, dir: "/w/m", at: on(0, 5))
+    check("明天的也能先派给 Agent，派了不算进行中", e.item(metrics) == nil && e.took(x, session: "n", agent: "claude", dir: "/w/m", at: on(0, 6)))
+
+    (e, flow, kb, metrics) = fresh(); _ = e.tick(now: on(0))
+    e.claim(dir: "/w/k", to: kb); e.setRepeat(kb, .day, now: on(0))
+    e.agentSaid(session: "k", agent: "claude", dir: "/w/k", at: on(0, 1)); e.agentStopped(session: "k", agent: "claude", dir: "/w/k", text: "好了", at: on(0, 2))
+    e.removeItem(kb, at: on(0, 3)); let next = e.state.later.last!.id
+    check("每天重复的做完，明天那次不在进行中，也不背上今天的对话", e.item(next) == nil && e.status(next) == nil && e.unclaimed(on(0, 4)).isEmpty)
+    _ = e.tick(now: on(1)); check("第二天自己进来", e.item(next)?.due == due(1))
+    e.reopen(kb); check("放回昨天那次，今天这次没动过就撤掉", e.task(next) == nil && e.item(kb) != nil)
+}
+
 scene("提醒") {
     let (e, _, kb, metrics) = fresh()
     e.setRemind(metrics, at(10)); e.addLater("回电话"); e.setRemind(e.state.later[0].id, at(12))

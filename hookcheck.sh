@@ -76,10 +76,13 @@ mkdir -p $JUGGLE_HOME; cat > $JUGGLE_HOME/state.json <<'J'
  {"id":"B1000000-0000-0000-0000-000000000001","name":"整理清单","queuedDir":"/w/kb"},
  {"id":"B2000000-0000-0000-0000-000000000002","name":"没放出来的"},
  {"id":"B3000000-0000-0000-0000-000000000003","name":"做完的","done":true,"queuedDir":"/w/kb"},
- {"id":"B4000000-0000-0000-0000-000000000004","name":"还没加入的建议","suggestedBy":"claude","queuedDir":"/w/kb"}]}],"later":[]}
+ {"id":"B4000000-0000-0000-0000-000000000004","name":"还没加入的建议","suggestedBy":"claude","queuedDir":"/w/kb"}]}],
+ "later":[{"id":"A0000000-0000-0000-0000-000000000002","name":"定在明天的","due":"2099-01-01","subs":[
+ {"id":"B5000000-0000-0000-0000-000000000005","name":"先派出去的","queuedDir":"/w/ahead"}]}]}
 J
 sub() { cat $JUGGLE_HOME/inbox/*.json 2>/dev/null | python3 -c 'import json,sys; s=sys.stdin.read(); d=json.loads(s) if s else {}; print(d.get("kind"), d.get("session"), str(d.get("sub"))[:4], d.get("text"))'; got >/dev/null }
 ok "只列放出来等人取的" "$(detached $Z tasks --dir /w/kb/src)" "b100  metrics / 整理清单"
+ok "定在以后的任务，派出来的也能取" "$(detached $Z tasks --dir /w/ahead)" "b500  定在明天的 / 先派出去的"
 ok "别的项目看不到" "$(detached $Z tasks --dir /w/kb2)" "这个项目没有等着取的子任务。"
 ok "被别的 Agent 派来的不能领" "$(detached $T/bin/claude -- /bin/sh -c "$T/bin/codex -- $Z take b100 --session z; true") $(ls $JUGGLE_HOME/claims 2>/dev/null)" "只有人直接打开的对话才能领取。 "
 ok "认得出是哪个对话来领" "$(CLAUDE_CODE_SESSION_ID=c9 detached $T/bin/claude -- $Z take b100 | head -1) $(sub)" "已领取。 took c9 B100 "

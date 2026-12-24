@@ -18,7 +18,7 @@ enum SelfTest {
         Task { @MainActor in
             await pause(1.2)
             // 两段互不依赖，各用各的数据，可以同时跑
-            if ProcessInfo.processInfo.environment["JG_PART"] == "look" { // 只看专注时的小窗，不拿键盘
+            if ProcessInfo.processInfo.environment["JG_PART"] == "look" { // 只截图，不拿键盘
                 d.showClock(auto: true); await pause(0.6)
                 let m = d.model
                 check("专注的在顶上，其余的都列着", Probe.frame("pop.done.核对指标口径") != nil && ["flowboard", "metrics", "登录页"].allSatisfy { Probe.frame("pop.glance." + $0) != nil })
@@ -35,6 +35,8 @@ enum SelfTest {
                 fastForward(m, 1001); await pause(0.4); shot(d.clockPanel, "42-overtime")
                 m.act { $0.rest(now: Date()); $0.chooseMain($0.state.items.first { $0.name == "metrics" }!.id) }; await pause(0.4)
                 shot(d.clockPanel, "43-resting")
+            } else if ProcessInfo.processInfo.environment["JG_PART"] == "looks" {
+                await panelLooks(d)
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "timeup" {
                 await timeUp(d)
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "panel" {
@@ -436,7 +438,63 @@ enum SelfTest {
         check("点播放就换过去，刚才那个回到列表里", m.engine.main?.name == "metrics" && Probe.frame("pop.focus.kb-unanswered") != nil && Probe.frame("pop.focus.metrics") == nil)
         await tap("pop.done.metrics", d.clockPanel)
         check("顶上的对勾完成正在专注的，计时不停", m.engine.main == nil && m.state.phase == .running && m.engine.doneToday(Date()).contains { $0.item.name == "metrics" })
-        d.hideClock()
+
+        print("任务面板里是同一套图标")
+        func row(_ names: [String]) -> [CGFloat] { names.compactMap { Probe.frame($0)?.midX } }
+        let small = row(["pop.done.flowboard", "pop.glance.flowboard", "pop.focus.flowboard"])
+        d.hideClock(); d.openTasks(); await pause(0.5)
+        await tap("section.now", w)
+        let big = row(["check.flowboard", "glance.flowboard", "play.flowboard"]), left = Probe.frame("newTask")?.minX ?? 0
+        check("完成在最左边，右边是眼睛、播放，两处一样", small.count == 3 && big.count == 3 && small == small.sorted() && big == big.sorted()
+            && small[0] < 30 && big[0] - left < 30 && small[2] - small[1] == big[2] - big[1], "\(small) \(big) \(left)")
+        await tap("play.flowboard", w)
+        check("列表里点播放，换成专注它", m.engine.main?.name == "flowboard")
+        await tap("head.check.flowboard", w); await pause(0.4)
+        check("详情里点对勾，完成它", !m.state.items.contains { $0.name == "flowboard" } && m.engine.doneToday(Date()).contains { $0.item.name == "flowboard" })
+        await tap("section.done", w); await tap("check.flowboard", w)
+        check("已完成里点一下，放回进行中", m.state.items.contains { $0.name == "flowboard" })
+        m.act { $0.play(kb.id); _ = $0.doNow("回消息") }; await pause(0.4)
+        await tap("dock.later", w)
+        check("插入的任务可以在底部放到稍后做", m.state.insertion == nil && m.engine.main?.id == kb.id && m.state.later.map(\.name) == ["回消息"], "\(m.state.later.map(\.name))")
+        await tap("section.now", w)
+        let flow = m.state.items.first { $0.name == "flowboard" }!.id
+        m.act { $0.setDue(flow, Engine.day(Calendar.current.date(byAdding: .day, value: 1, to: Date())!)) }; await pause(0.5)
+        d.showClock(auto: true); await pause(0.4)
+        check("改到明天，小窗和进行中里都不再有它", Probe.frame("pop.done.kb-unanswered") != nil && Probe.frame("pop.focus.flowboard") == nil && Probe.frame("check.flowboard") == nil)
+        d.hideClock(); await tap("section.plan", w)
+        check("在已安排里", Probe.frame("check.flowboard") != nil && Probe.frame("section.today") == nil)
+        m.act { $0.setDue(flow, Engine.day(Date())) }; await pause(0.5); await tap("section.now", w)
+        check("改回今天，又在进行中", Probe.frame("check.flowboard") != nil)
+        await knock("UserPromptSubmit", "s1", "/w/scratch")
+        await tap("section.stray", w)
+        let listed = m.engine.unclaimed(Date()).contains { $0.dir == "/w/scratch" }
+        await tap("ignore.scratch", w)
+        check("未归类对话可以忽略", listed && !m.engine.unclaimed(Date()).contains { $0.dir == "/w/scratch" })
+        w.close()
+    }
+
+    /// 任务面板在各种情况下的样子
+    static func panelLooks(_ d: AppDelegate) async {
+        let m = d.model
+        d.openTasks(); await pause(0.8)
+        guard let w = d.tasksWindow else { check("打开任务面板", false); return }
+        func hovered(_ n: String, _ file: String) async {
+            guard Probe.frame(n) != nil else { check("找到 \(n)", false, "\(Probe.names)"); return }
+            for _ in 0..<12 { hover(n, w); await pause(0.03) }
+            shot(w, file)
+        }
+        w.setContentSize(NSSize(width: 1080, height: 720)); await pause(0.3)
+        for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            w.appearance = NSAppearance(named: look); await pause(0.3); shot(w, "50-panel-" + name)
+        }
+        for (i, n) in ["glance.metrics", "check.flowboard", "head.play.kb-unanswered", "hand.写上线说明", "release.画关系图"].enumerated() { await hovered(n, "51-hover-\(i)") }
+        m.act { _ = $0.doNow("整理设计给同事") }; await pause(0.6); await hovered("dock.later", "53-insert-wide")
+        w.setContentSize(NSSize(width: 940, height: 640)); await pause(0.6); await hovered("glance.metrics", "52-small")
+        await hovered("dock.later", "53-insert")
+        m.act { $0.returnToMain(); $0.forgetRemoved() }
+        for x in ["plan", "later", "done", "stray"] { await tap("section." + x, w); shot(w, "54-" + x) }
+        if let n = Probe.names.first(where: { $0.hasPrefix("move.") }) { await hovered(n, "55-stray-hover") }
+        w.appearance = nil; w.close(); await pause(0.2)
     }
 
     /// 任务面板：子任务、番茄钟、日期、交给 Agent、Agent 自己来取
@@ -472,6 +530,10 @@ enum SelfTest {
         check("专注到子任务，菜单栏写子任务名", m.engine.mainSub?.name == "补测试" && bar().hasSuffix("  补测试"), bar())
         await tap("subcheck.补测试", w)
         check("勾掉它：接着专注整个任务，任务没跟着完成", sub("补测试")?.done == true && m.state.phase == .running && bar().hasSuffix("  metrics") && m.engine.item(metrics().id) != nil, bar())
+        await tap("subcheck.补测试", w)
+        let undone = sub("补测试")?.done == false
+        await tap("subcheck.补测试", w)
+        check("做完的子任务能放回，再点对勾又完成", undone && sub("补测试")?.done == true)
 
         print("放着等 Agent 来取")
         let repo = URL(fileURLWithPath: home).appendingPathComponent("repo").path
@@ -491,11 +553,17 @@ enum SelfTest {
         check("变成 AI 处理中", await until(3) { if case .running = status("整理发版清单") { return true } else { return false } })
         _ = cli(["suggest", code, "补一张关系图"])
         check("建议的先不算子任务", await until(3) { status("补一张关系图") == .suggested(by: "claude") })
+        _ = cli(["suggest", code, "用不上的一条"])
+        _ = await until(3) { sub("用不上的一条") != nil }
         await pause(0.4); shot(w, "32-panel-agent")
+        await tap("ignore.用不上的一条", w)
+        check("不要的建议点叉就没了", sub("用不上的一条") == nil && sub("补一张关系图") != nil)
         await tap("accept.补一张关系图", w)
         check("点加入才算", status("补一张关系图") == .todo)
         await knock("Stop", "p1", repo, "清单列好了，要不要一起发")
         check("停下来就是等你处理，不会自己完成", { if case .waiting(let t) = status("整理发版清单") { return t.text == "清单列好了，要不要一起发" } else { return false } }())
+        await tap("release.整理发版清单", w)
+        check("收回后回到没交给 Agent，子任务还在", status("整理发版清单") == .todo)
 
         print("现在打开对话")
         let main = m.engine.main?.name
@@ -512,7 +580,7 @@ enum SelfTest {
         m.act { $0.setRepeat(metrics().id, .week); $0.setRemind(metrics().id, Date().addingTimeInterval(-1)) }; await pause(1.6)
         check("专注时到点：不弹窗，菜单栏带一句", !d.clockPanel.isVisible && bar().hasSuffix(" · 有提醒"), bar())
         shot(w, "33-panel-plan")
-        await tap("section.today", w); shot(w, "34-panel-today")
+        await tap("section.now", w); shot(w, "34-panel-now")
         await tap("dock.stop", w); _ = await until(3) { d.clockPanel.isVisible }
         check("这一轮结束才弹出来", d.clockPanel.isVisible && m.engine.ringing.map(\.name) == ["metrics"])
         await pause(0.4); shot(d.clockPanel, "35-remind")
@@ -521,6 +589,8 @@ enum SelfTest {
         await tap("check.metrics", w)
         let next = m.state.later.first { $0.name == "metrics" }
         check("完成后排好下一周的，子任务从头来", next?.due == Engine.day(Calendar.current.date(byAdding: .day, value: 7, to: Date())!) && next?.subs.count == 3 && next?.subs.contains { $0.done } == false, "\(String(describing: next?.due))")
+        await tap("section.plan", w)
+        check("下一周的在已安排里，不在进行中", Probe.frame("check.metrics") != nil && !m.state.items.contains { $0.name == "metrics" })
         w.close()
     }
 

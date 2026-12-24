@@ -7,22 +7,28 @@ struct TaskDetail: View {
     @ObservedObject var model: AppModel
     let item: Item
     let done: Bool
+    /// 改了日期会换分类，先说一声还要看着它，免得这一栏跳到别的任务
+    var stay: () -> Void
 
     @SwiftUI.State private var renaming = false
     @SwiftUI.State private var draft = ""
     @SwiftUI.State private var handing: Sub?
+    @SwiftUI.State private var hint: String?
 
     private var e: Engine { model.engine }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 8) {
-                    CheckButton(on: done, name: item.name) { model.toggle(item, done: done) }.padding(.top, 2)
-                    if !done { PlayButton(model: model, item: item.id, sub: nil).padding(.top, 2) }
-                    EditableName(name: item.name, size: 17, weight: .semibold, struck: done, editing: $renaming) { n in model.act { $0.rename(item.id, to: n) } }
-                        .onTapGesture(count: 2) { if !done { renaming = true } }
+                HStack(alignment: .top, spacing: 6) {
+                    TaskCheck(model: model, item: item, done: done, say: $hint, tag: "head.").padding(.leading, -6).padding(.top, -3)
+                    VStack(alignment: .leading, spacing: 4) {
+                        EditableName(name: item.name, size: 17, weight: .semibold, struck: done, editing: $renaming) { n in model.act { $0.rename(item.id, to: n) } }
+                            .onTapGesture(count: 2) { if !done { renaming = true } }
+                        TaskLine(model: model, item: item, done: done, showWords: false).explained(by: hint)
+                    }
                     Spacer(minLength: 0)
+                    TaskActions(model: model, item: item, done: done, say: $hint, tag: "head.").padding(.top, -3)
                 }
                 if !done { NoteField(model: model, item: item, label: "做到哪了") }
                 else if !item.note.isEmpty { Text("做到：" + item.note).foregroundStyle(Look.dim) }
@@ -43,7 +49,7 @@ struct TaskDetail: View {
         VStack(spacing: 4) {
             planRow("calendar", "日期") {
                 if let due = item.due, let date = Engine.dayDate(due) {
-                    DatePicker("", selection: Binding(get: { date }, set: { d in model.act { $0.setDue(item.id, Engine.day(d)) } }), displayedComponents: .date)
+                    DatePicker("", selection: Binding(get: { date }, set: { d in change { $0.setDue(item.id, Engine.day(d)) } }), displayedComponents: .date)
                         .labelsHidden().tint(due <= Engine.day(model.now) ? Look.red : nil)
                     clear("清掉日期") { $0.setDue(item.id, nil) }
                 } else {
@@ -69,7 +75,7 @@ struct TaskDetail: View {
                 }
             }
             planRow("arrow.clockwise", "重复") {
-                Picker("", selection: Binding(get: { item.repeats }, set: { r in model.act { $0.setRepeat(item.id, r) } })) {
+                Picker("", selection: Binding(get: { item.repeats }, set: { r in change { $0.setRepeat(item.id, r) } })) {
                     Text("不重复").tag(Repeat?.none)
                     ForEach(Repeat.allCases, id: \.self) { Text(Days.title($0)).tag(Repeat?.some($0)) }
                 }
@@ -93,12 +99,14 @@ struct TaskDetail: View {
     }
 
     private func clear(_ help: String, _ change: @escaping (Engine) -> Void) -> some View {
-        Button { model.act(change) } label: { Image(systemName: "xmark.circle.fill").contentShape(Rectangle()) }
+        Button { self.change(change) } label: { Image(systemName: "xmark.circle.fill").contentShape(Rectangle()) }
             .buttonStyle(.plain).help(help).accessibilityLabel(help)
     }
 
+    private func change(_ change: @escaping (Engine) -> Void) { stay(); withAnimation(.snappy) { model.act(change) } }
+
     private func due(_ days: Int) {
-        model.act { $0.setDue(item.id, Engine.day(Calendar.current.date(byAdding: .day, value: days, to: Date())!)) }
+        change { $0.setDue(item.id, Engine.day(Calendar.current.date(byAdding: .day, value: days, to: Date())!)) }
     }
 
     private func remind(_ days: Int, _ hour: Int) {
@@ -165,35 +173,31 @@ struct SubRow: View {
     var hand: () -> Void
 
     @SwiftUI.State private var renaming = false
+    @SwiftUI.State private var overLine = false
+    @SwiftUI.State private var hint: String?
 
     private var e: Engine { model.engine }
-    private func act(_ change: @escaping (Engine) -> Void) { withAnimation(.snappy) { model.act(change) } }
+    private func act(_ change: @escaping (Engine) -> Void) { hint = nil; withAnimation(.snappy) { model.act(change) } }
 
     var body: some View {
         let status = e.status(of: sub)
-        HStack(alignment: .top, spacing: 8) {
-            if sub.suggestedBy == nil {
-                CheckButton(on: sub.done, name: sub.name) { act { $0.setSub(item.id, sub.id, done: !sub.done) } }
-                    .disabled(locked).padding(.top, 1).probe("subcheck." + sub.name)
-                if !sub.done && !locked { PlayButton(model: model, item: item.id, sub: sub.id).padding(.top, 1).probe("subplay." + sub.name) }
+        HStack(alignment: .top, spacing: 6) {
+            Group {
+                if sub.suggestedBy == nil {
+                    CheckButton(on: sub.done, hint: sub.done ? "放回，接着做" : "完成这个子任务", say: $hint) { act { $0.setSub(item.id, sub.id, done: !sub.done) } }
+                        .disabled(locked).probe("subcheck." + sub.name)
+                } else {
+                    Color.clear.frame(width: 28, height: 28) // 还不是子任务，没有完成可言
+                }
             }
+            .padding(.leading, -6).padding(.top, -5)
             VStack(alignment: .leading, spacing: 4) {
                 EditableName(name: sub.name, size: 14, struck: sub.done, editing: $renaming) { n in model.act { $0.renameSub(item.id, sub.id, to: n) } }
                     .onTapGesture(count: 2) { if !locked { renaming = true } }
-                let dials = e.dials(sub, now: model.now)
-                if !dials.isEmpty {
-                    HStack(spacing: 6) {
-                        DialRow(dials: dials, limit: 12)
-                        Text(AppModel.span(e.toms(sub, now: model.now).reduce(0) { $0 + $1.seconds })).font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim)
-                    }
-                }
-                if let line = line(status) {
-                    (Text(line.label).fontWeight(.semibold) + Text(line.text.isEmpty ? "" : " " + line.text))
-                        .font(.system(size: 12)).foregroundStyle(line.color).fixedSize(horizontal: false, vertical: true)
-                }
-                if !locked { actions(status) }
+                small(status).explained(by: hint)
             }
             Spacer(minLength: 0)
+            if !locked { actions(status).padding(.top, -5) }
         }
         .padding(.vertical, 10)
         .contentShape(Rectangle())
@@ -205,39 +209,78 @@ struct SubRow: View {
         }
     }
 
-    private func line(_ status: SubStatus) -> (label: String, text: String, color: Color)? {
+    /// 名字下面的小字：番茄钟、交给 Agent 后怎么样了。有对话的点一下就打开
+    private func small(_ status: SubStatus) -> some View {
+        let dials = e.dials(sub, now: model.now), line = line(status)
+        return VStack(alignment: .leading, spacing: 4) {
+            if !dials.isEmpty {
+                HStack(spacing: 6) {
+                    DialRow(dials: dials, limit: 12)
+                    Text(AppModel.span(e.toms(sub, now: model.now).reduce(0) { $0 + $1.seconds })).monospacedDigit().foregroundStyle(Look.dim)
+                }
+            }
+            if let line {
+                let words = Text(line.label).fontWeight(.semibold) + Text(line.text.isEmpty ? "" : " " + line.text)
+                if let talk = line.talk {
+                    Button { model.reveal(talk) } label: {
+                        (words.underline(overLine) + Text(" ") + Text(Image(systemName: "arrow.up.forward")).font(.system(size: 9, weight: .semibold)))
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(line.color).onHover { overLine = $0 }
+                    .help("点一下打开对话").probe("subopen." + sub.name)
+                } else {
+                    words.foregroundStyle(line.color).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if dials.isEmpty && line == nil && !locked { Text(sub.done ? "已完成" : "还没开始").foregroundStyle(Look.dim) }
+        }
+        .font(.system(size: 12))
+    }
+
+    private func line(_ status: SubStatus) -> (label: String, text: String, color: Color, talk: Talk?)? {
         func who(_ t: Talk) -> String { Launcher.title(t.agent) }
         func ago(_ d: Date?) -> String { d.map { AppModel.span(model.now.timeIntervalSince($0)) } ?? "" }
         switch status {
         case .todo, .done: return nil
-        case .suggested(let by): return ("Agent 建议", Launcher.title(by) + "，加入后才算子任务", Look.dim)
-        case .queued(let dir): return ("等 Agent 来取", "目录 " + (dir as NSString).lastPathComponent, Look.dim)
-        case .opening(let agent): return ("正在打开", Launcher.title(agent) + "，它开始后会变成 AI 处理中", Look.dim)
-        case .running(let t): return ("AI 处理中", who(t) + " " + ago(t.saidAt), Look.run)
-        case .waiting(let t): return ("等你处理", who(t) + (t.text.isEmpty ? "" : "：" + t.text), Look.wait)
-        case .seen(let t): return ("看过了", who(t) + (t.text.isEmpty ? "" : "：" + t.text), Look.dim)
+        case .suggested(let by): return ("Agent 建议", Launcher.title(by) + "，加入后才算子任务", Look.dim, nil)
+        case .queued(let dir): return ("等 Agent 来取", "目录 " + (dir as NSString).lastPathComponent, Look.dim, nil)
+        case .opening(let agent): return ("正在打开", Launcher.title(agent) + "，它开始后会变成 AI 处理中", Look.dim, nil)
+        case .running(let t): return ("AI 处理中", who(t) + " " + ago(t.saidAt), Look.run, t)
+        case .waiting(let t): return ("等你处理", who(t) + (t.text.isEmpty ? "" : "：" + t.text), Look.wait, t)
+        case .seen(let t): return ("看过了", who(t) + (t.text.isEmpty ? "" : "：" + t.text), Look.dim, t)
         }
     }
 
-    @ViewBuilder private func actions(_ status: SubStatus) -> some View {
-        HStack(spacing: 6) {
+    private func actions(_ status: SubStatus) -> some View {
+        HStack(spacing: 2) {
             switch status {
-            case .done: EmptyView()
-            case .todo: Button("交给 Agent", action: hand).probe("hand." + sub.name)
+            case .done:
+                EmptyView()
             case .suggested:
-                Button("加入") { act { $0.acceptSub(item.id, sub.id) } }.probe("accept." + sub.name)
-                Button("忽略") { act { $0.removeSub(item.id, sub.id) } }
+                IconButton(icon: Icon.add, hint: "加入子任务", say: $hint) { act { $0.acceptSub(item.id, sub.id) } }.probe("accept." + sub.name)
+                IconButton(icon: Icon.ignore, hint: "忽略这条建议", say: $hint) { act { $0.removeSub(item.id, sub.id) } }.probe("ignore." + sub.name)
+            case .todo:
+                IconButton(icon: Icon.hand, hint: "交给 Agent", say: $hint) { hint = nil; hand() }.probe("hand." + sub.name)
+                focus
             case .queued, .opening:
                 if let id = model.pendingLaunch(sub) {
-                    Button("复制命令") { Launcher.copy(id) }.help("终端没打开的话，粘贴到任意终端里执行")
+                    IconButton(icon: Icon.copy, hint: "复制命令，粘到终端里执行", say: $hint) { Launcher.copy(id) }.probe("copy." + sub.name)
                 }
-                Button("收回") { withAnimation(.snappy) { model.release(item, sub) } }.probe("release." + sub.name)
-            case .running(let t), .waiting(let t), .seen(let t):
-                Button("打开对话") { model.reveal(t) }
-                Button("收回") { withAnimation(.snappy) { model.release(item, sub) } }.help("不再算这个子任务的对话，对话本身不受影响")
+                release("收回，先不交给它")
+                focus
+            case .running, .waiting, .seen:
+                release("收回，不再算它的对话")
+                focus
             }
         }
-        .buttonStyle(PanelButton(small: true))
+    }
+
+    private func release(_ say: String) -> some View {
+        IconButton(icon: Icon.back, hint: say, say: $hint) { hint = nil; withAnimation(.snappy) { model.release(item, sub) } }.probe("release." + sub.name)
+    }
+
+    private var focus: some View {
+        FocusButton(model: model, item: item.id, sub: sub.id, say: $hint).probe("subplay." + sub.name)
     }
 }
 

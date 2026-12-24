@@ -1,7 +1,7 @@
 import SwiftUI
 import JuggleCore
 
-private let tomato = Color(red: 0.93, green: 0.35, blue: 0.27)
+let tomato = Color(red: 0.93, green: 0.35, blue: 0.27)
 
 // MARK: - 选下一件的小窗
 
@@ -60,37 +60,43 @@ struct ClockPanelView: View {
         }
     }
 
-    /// 正在专注的：名字、剩余时间、番茄钟，右边是对它能做的事
+    /// 正在专注的：最左边点了完成，然后是名字、剩余时间、番茄钟
     @ViewBuilder private func focusing(_ main: Item) -> some View {
-        let sub = engine.mainSub
-        titleRow(s.insertion ?? sub?.name ?? main.name, model.timeLeft)
-        HStack(spacing: 8) {
-            HStack(spacing: 8) {
+        let sub = engine.mainSub, waiting = s.insertion == nil && TaskState(model: model, item: main).waiting != nil
+        HStack(alignment: .top, spacing: 6) {
+            Group {
                 if s.insertion != nil {
-                    Text("做完回到 \(main.name)").lineLimit(1)
+                    CheckButton(hint: "完成，回到 \(main.name)", say: $headHint) { model.act { $0.returnToMain() } }.probe("pop.return")
                 } else {
-                    if sub != nil { Text(main.name).lineLimit(1) }
-                    DialRow(dials: sub.map { engine.dials($0, now: model.now) } ?? engine.dials(main, now: model.now), size: 14, limit: 8)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading).explained(by: headHint)
-            HStack(spacing: 2) {
-                if s.insertion != nil {
-                    IconButton(icon: "tray.and.arrow.down", hint: "稍后做：先放下，回到 \(main.name)", say: $headHint) { model.act { $0.insertionToLater() } }.probe("pop.later")
-                    IconButton(icon: "checkmark", hint: "完成，回到 \(main.name)", say: $headHint) { model.act { $0.returnToMain() } }.probe("pop.return")
-                } else {
-                    if TaskState(model: model, item: main).waiting != nil {
-                        IconButton(icon: "eye", hint: "看过了：知道进展，先放着", say: $headHint) { act { $0.glance(main.id) } }.probe("pop.glance." + main.name)
-                    }
-                    IconButton(icon: "checkmark", hint: sub == nil ? "完成这个任务" : "完成这个子任务", say: $headHint) {
+                    CheckButton(hint: sub == nil ? "完成这个任务" : "完成这个子任务", say: $headHint) {
                         act { e in if let sub { e.setSub(main.id, sub.id, done: true) } else { e.removeItem(main.id) } }
                     }
                     .probe("pop.done." + (sub?.name ?? main.name))
                 }
             }
+            .padding(.leading, -10) // 和下面列表里的圆圈对齐
+            VStack(alignment: .leading, spacing: 4) {
+                titleRow(s.insertion ?? sub?.name ?? main.name, model.timeLeft)
+                HStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        if s.insertion != nil {
+                            Text("做完回到 \(main.name)").lineLimit(1)
+                        } else {
+                            if sub != nil { Text(main.name).lineLimit(1) }
+                            DialRow(dials: sub.map { engine.dials($0, now: model.now) } ?? engine.dials(main, now: model.now), size: 14, limit: 8)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).explained(by: headHint)
+                    if s.insertion != nil {
+                        IconButton(icon: Icon.later, hint: "稍后做：先放下，回到 \(main.name)", say: $headHint) { model.act { $0.insertionToLater() } }.probe("pop.later")
+                    } else if waiting {
+                        IconButton(icon: Icon.glance, hint: "看过了：知道进展，先放着", say: $headHint) { act { $0.glance(main.id) } }.probe("pop.glance." + main.name)
+                    }
+                }
+                .font(.system(size: 12)).foregroundStyle(.secondary).frame(minHeight: 20)
+                if waiting { StateLine(model: model, item: main, showUnseen: false) }
+            }
         }
-        .font(.system(size: 12)).foregroundStyle(.secondary).frame(height: 28)
-        if s.insertion == nil, TaskState(model: model, item: main).waiting != nil { StateLine(model: model, item: main, showUnseen: false) }
         NoteField(model: model, item: main, label: s.insertion == nil ? nil : "\(main.name) 做到哪了")
     }
 
@@ -125,13 +131,13 @@ struct ClockPanelView: View {
     }
 
     private func insertionRow(_ name: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
+            CheckButton(hint: "完成") { model.act { $0.returnToMain() } }
             Text("现在做：\(name)").font(.system(size: 13)).lineLimit(1)
             Spacer(minLength: 8)
-            IconButton(icon: "tray.and.arrow.down", hint: "稍后做") { model.act { $0.insertionToLater() } }
-            IconButton(icon: "checkmark", hint: "完成") { model.act { $0.returnToMain() } }
+            IconButton(icon: Icon.later, hint: "稍后做") { model.act { $0.insertionToLater() } }
         }
-        .padding(.leading, 10).padding(4)
+        .padding(4)
         .background(tomato.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
     }
 
@@ -157,7 +163,7 @@ struct ClockPanelView: View {
                 }
                 .font(.system(size: 12)).padding(.horizontal, 18).padding(.vertical, 6)
             }
-            if !focusing { HStack(spacing: 10) {
+            if !focusing { HStack(spacing: 6) {
                 Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).frame(width: 28)
                 TextField("添加任务，回车保存", text: $newItem)
                     .textFieldStyle(.plain).font(.system(size: 13))
@@ -166,18 +172,18 @@ struct ClockPanelView: View {
                         newItem = ""
                     }
             }
-            .padding(.horizontal, 14).frame(height: 36) }
+            .padding(.leading, 8).padding(.trailing, 14).frame(height: 36) }
             let strays = engine.unclaimed(model.now).count
             if strays > 0 {
                 Button { model.wantStrays = true; openTasks() } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 6) {
                         Image(systemName: "bubble.left").font(.system(size: 11)).frame(width: 28)
                         Text("\(strays) 个对话没归类")
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                     }
                     .font(.system(size: 12)).foregroundStyle(.secondary)
-                    .padding(.leading, 14).padding(.trailing, 24).frame(height: 32).contentShape(Rectangle())
+                    .padding(.leading, 8).padding(.trailing, 24).frame(height: 32).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).probe("pop.strays")
             }
@@ -199,7 +205,7 @@ struct ClockPanelView: View {
                     Text(it.name).font(.system(size: 13)).lineLimit(1)
                     if let at = it.remind { Text(Days.clock(at)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary) }
                     Spacer(minLength: 8)
-                    IconButton(icon: "play.fill", hint: "马上专注它") { model.act { $0.hush(it.id); $0.play(it.id) }; close() }
+                    IconButton(icon: Icon.focus, hint: "马上专注它") { model.act { $0.hush(it.id); $0.play(it.id) }; close() }
                     Button("知道了") { withAnimation(.snappy) { model.act { $0.hush(it.id) } } }.buttonStyle(ChipStyle()).probe("pop.hush." + it.name)
                 }
                 .padding(.leading, 18).padding(.trailing, 14).frame(height: 34)
@@ -214,7 +220,7 @@ struct ClockPanelView: View {
             HStack(spacing: 2) {
                 IconButton(icon: "list.bullet.rectangle", hint: "任务面板", say: $footHint, action: openTasks).probe("pop.tasks")
                 if s.phase == .running && s.insertion == nil {
-                    IconButton(icon: "plus", hint: "新建任务 \(model.hotKeyLabel)", say: $footHint, action: openCapture).probe("pop.new")
+                    IconButton(icon: Icon.add, hint: "新建任务 \(model.hotKeyLabel)", say: $footHint, action: openCapture).probe("pop.new")
                 }
                 IconButton(icon: "gearshape", hint: "设置", say: $footHint, action: openSettings).probe("pop.settings")
             }
@@ -264,43 +270,6 @@ struct UnseenDot: View {
     }
 }
 
-// MARK: - 图标按钮
-
-/// 平时只是一个淡淡的图标；鼠标移上去亮起来，并在 say 那里写出它是做什么的
-struct IconButton: View {
-    let icon: String
-    let hint: String
-    var on = false
-    var say: Binding<String?>?
-    var action: () -> Void
-
-    @Environment(\.isEnabled) private var enabled
-    @SwiftUI.State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: icon).font(.system(size: 12, weight: .medium))
-                .foregroundStyle(on ? Color.white : hovering ? .primary : .secondary)
-                .frame(width: 28, height: 28)
-                .background(on ? tomato : Color.primary.opacity(hovering && enabled ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 7))
-                .opacity(enabled ? 1 : 0.3)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).accessibilityLabel(hint).help(say == nil ? hint : "")
-        .onHover { hovering = $0; if $0 { say?.wrappedValue = hint } else if say?.wrappedValue == hint { say?.wrappedValue = nil } }
-        .onDisappear { if say?.wrappedValue == hint { say?.wrappedValue = nil } }
-    }
-}
-
-private extension View {
-    /// 图标的说明盖在原来的字上，不重新排版，图标不会从鼠标底下跑掉
-    func explained(by hint: String?, alignment: Alignment = .topLeading) -> some View {
-        opacity(hint == nil ? 1 : 0).overlay(alignment: alignment) {
-            if let hint { Text(hint).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).fixedSize() }
-        }
-    }
-}
-
 // MARK: - 一个任务现在怎么样
 
 /// 几轮没看、它的 Agent 在跑还是在等你
@@ -345,19 +314,29 @@ struct StateLine: View {
     let item: Item
     var isNext = false
     var showUnseen = true
+    /// 不在进行中的，写它在哪：已安排、稍后做
+    var place: String?
+    /// 任务面板里：正在专注的也在列表里，颜色用面板那套
+    var inPanel = false
+    var showWords = true
 
     @SwiftUI.State private var hovering = false
 
     var body: some View {
         let state = TaskState(model: model, item: item)
-        let seen = isNext ? "下一轮专注" : state.unseen == 0 ? "刚看过" : "\(state.unseen) 轮没看"
+        let isMain = inPanel && model.engine.isClockOn && model.state.mainID == item.id
+        let seen = place ?? (isMain ? "当前专注" : isNext ? "下一轮专注" : state.unseen == 0 ? "刚看过" : "\(state.unseen) 轮没看")
+        let plain = inPanel ? AnyShapeStyle(Look.dim) : AnyShapeStyle(.secondary)
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 0) {
-                if showUnseen { Text(seen + (state.agents == nil ? "" : " · ")).foregroundStyle(isNext ? .primary : .secondary) }
-                if let agents = state.agents { Text(agents).foregroundStyle(state.waiting == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Look.wait)) }
+                if showUnseen {
+                    Text(seen).foregroundStyle(isMain ? AnyShapeStyle(Look.red) : isNext ? AnyShapeStyle(.primary) : plain)
+                    if state.agents != nil { Text(" · ").foregroundStyle(plain) }
+                }
+                if let agents = state.agents { Text(agents).foregroundStyle(state.waiting != nil ? AnyShapeStyle(Look.wait) : inPanel ? AnyShapeStyle(Look.run) : plain) }
             }
             .monospacedDigit()
-            if let talk = state.waiting {
+            if showWords, let talk = state.waiting {
                 Button { model.reveal(talk) } label: {
                     HStack(spacing: 5) {
                         Text(state.words(talk)).underline(hovering)
@@ -366,7 +345,7 @@ struct StateLine: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).foregroundStyle(Look.wait).onHover { hovering = $0 }
-                .help(state.words(talk) + "\n点一下打开对话").accessibilityLabel("打开对话：" + state.words(talk)).probe("pop.open." + item.name)
+                .help(state.words(talk) + "\n点一下打开对话").accessibilityLabel("打开对话：" + state.words(talk)).probe((inPanel ? "open." : "pop.open.") + item.name)
             }
         }
         .font(.system(size: 12)).lineLimit(1)
@@ -390,8 +369,8 @@ struct ItemRow: View {
 
     var body: some View {
         let state = TaskState(model: model, item: item)
-        HStack(spacing: 10) {
-            UnseenDot(unseen: state.unseen, on: isNext)
+        HStack(spacing: 6) {
+            CheckButton(hint: "完成这个任务", say: $hint) { act { $0.removeItem(item.id) } }.probe("pop.done." + item.name)
             VStack(alignment: .leading, spacing: 2) {
                 if renaming {
                     TextField("", text: $draft).textFieldStyle(.plain).focused($nameFocused)
@@ -405,17 +384,17 @@ struct ItemRow: View {
             }
             Spacer(minLength: 8)
             HStack(spacing: 2) {
-                IconButton(icon: "eye", hint: "看过了：知道进展，先放着", say: $hint) { act { $0.glance(item.id) } }
+                UnseenDot(unseen: state.unseen, on: isNext)
+                IconButton(icon: Icon.glance, hint: "看过了：知道进展，先放着", say: $hint) { act { $0.glance(item.id) } }
                     .disabled(!state.needsLook).probe("pop.glance." + item.name)
-                IconButton(icon: "play.fill", hint: model.state.phase == .running ? "专注：现在就换到它" : isNext ? "不选它了" : "专注：下一轮做它", on: isNext, say: $hint) {
+                IconButton(icon: Icon.focus, hint: model.state.phase == .running ? "专注：现在就换到它" : isNext ? "不选它了" : "专注：下一轮做它", on: isNext, say: $hint) {
                     act { $0.chooseMain(item.id) }
                 }
                 .probe("pop.focus." + item.name)
-                IconButton(icon: "checkmark", hint: "完成这个任务", say: $hint) { act { $0.removeItem(item.id) } }.probe("pop.done." + item.name)
             }
         }
         .font(.system(size: 13))
-        .padding(.leading, 14).padding(.trailing, 14).padding(.vertical, 7).frame(minHeight: 48)
+        .padding(.leading, 8).padding(.trailing, 14).padding(.vertical, 7).frame(minHeight: 48)
         .background(hovering ? Color.primary.opacity(0.05) : .clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }

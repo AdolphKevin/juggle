@@ -74,7 +74,7 @@ public enum SubStatus: Equatable {
 // MARK: - 任务与子任务
 
 public extension Engine {
-    /// 进行中和稍后做
+    /// 没做完的全部：进行中、已安排、稍后做
     var open: [Item] { state.items + state.later }
     func task(_ id: UUID?) -> Item? { open.first { $0.id == id } }
     var mainSub: Sub? { main?.subs.first { $0.id == state.mainSubID } }
@@ -275,19 +275,38 @@ public extension Engine {
 
     static func dayDate(_ day: String) -> Date? { date(day) }
 
-    func setDue(_ id: UUID, _ day: String?) {
+    /// 定在今天之后：还没到日子，不算进行中
+    func isAhead(_ it: Item, _ now: Date) -> Bool { it.due.map { $0 > Self.day(now) } ?? false }
+
+    /// 今天或以前的放进进行中，以后的放到已安排。正在专注的先不动，换到别的任务后再移走
+    func setDue(_ id: UUID, _ day: String?, now: Date = Date()) {
         edit(id) { it in
             it.due = day
             it.monthDay = day.flatMap { Int($0.suffix(2)) }
             if day == nil { it.repeats = nil }
         }
+        guard let it = task(id), it.due != nil else { return }
+        if !isAhead(it, now) { bringIn(id); return }
+        guard item(id) != nil, !(isClockOn && state.mainID == id) else { return }
+        if state.tailID == id { state.tailID = nil }
+        putOff(id, at: now)
+    }
+
+    /// 按日期归位。定在以后、手上也没在做的移出进行中；到了日子的自己回来。
+    /// 每天只放回一次，之后你又挪到稍后做的，就不再动它
+    internal func arrange(_ now: Date) {
+        for it in state.items where isAhead(it, now) && ![state.mainID, state.nextID, state.tailID].contains(it.id) { putOff(it.id, at: now) }
+        let today = Self.day(now), last = state.arrangedOn ?? ""
+        guard last != today else { return }
+        for it in state.later where it.due.map({ $0 <= today && $0 > last }) ?? false { bringIn(it.id) }
+        state.arrangedOn = today
     }
 
     func setRemind(_ id: UUID, _ at: Date?) { edit(id) { $0.remind = at; $0.reminded = 0 } }
 
     /// 重复要有起点，没定日期就从今天算
     func setRepeat(_ id: UUID, _ r: Repeat?, now: Date = Date()) {
-        if r != nil, task(id)?.due == nil { setDue(id, Self.day(now)) }
+        if r != nil, task(id)?.due == nil { setDue(id, Self.day(now), now: now) }
         edit(id) { $0.repeats = r }
     }
 
@@ -367,8 +386,8 @@ public extension Engine {
 
     /// 替你打开对话之前先记下。返回暗号，对话带着它回来报到
     func hand(_ item: UUID, _ sub: UUID, to agent: String, at now: Date = Date()) -> String? {
-        bringIn(item)
-        guard self.item(item)?.subs.contains(where: { $0.id == sub }) == true else { return nil }
+        engage(item, now)
+        guard task(item)?.subs.contains(where: { $0.id == sub }) == true else { return nil }
         release(item, sub)
         let token = UUID().uuidString.lowercased()
         state.hands = state.hands.filter { now.timeIntervalSince($0.value.at) < 86400 }
@@ -377,9 +396,14 @@ public extension Engine {
         return token
     }
 
+    /// 派了出去就算动手了；定在以后的除外，仍等到那天
+    private func engage(_ id: UUID, _ now: Date) {
+        if let it = task(id), !isAhead(it, now) { bringIn(id) }
+    }
+
     /// 放着等 Agent 来取
-    func queue(_ item: UUID, _ sub: UUID, dir: String) {
-        bringIn(item)
+    func queue(_ item: UUID, _ sub: UUID, dir: String, at now: Date = Date()) {
+        engage(item, now)
         release(item, sub)
         editSub(item, sub) { $0.queuedDir = dir }
     }
@@ -401,7 +425,7 @@ public extension Engine {
     /// Agent 自己来领。已经不在等的就不给
     @discardableResult
     func took(_ sub: UUID, session: String, agent: String, dir: String, at: Date) -> Bool {
-        guard let it = state.items.first(where: { $0.subs.contains { $0.id == sub && $0.queuedDir != nil && !$0.done } }) else { return false }
+        guard let it = open.first(where: { $0.subs.contains { $0.id == sub && $0.queuedDir != nil && !$0.done } }) else { return false }
         bind(session, agent, dir, it.id, sub, at)
         return true
     }

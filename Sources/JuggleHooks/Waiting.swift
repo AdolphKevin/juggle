@@ -17,12 +17,13 @@ public struct Waiting {
         struct Task: Decodable { let name: String; let note: String?; let subs: [Sub]? }
         struct Sub: Decodable { let id: UUID; let name: String; let done: Bool?; let suggestedBy: String?; let queuedDir: String? }
         let items: [Task]
+        let later: [Task]?
     }
 
     private static func load() -> [Waiting] {
         guard let data = try? Data(contentsOf: Home.dir.appendingPathComponent("state.json")),
               let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return [] }
-        return saved.items.flatMap { t in
+        return (saved.items + (saved.later ?? [])).flatMap { t in
             (t.subs ?? []).filter { $0.done != true && $0.suggestedBy == nil }
                 .map { Waiting(id: $0.id, name: $0.name, task: t.name, note: t.note ?? "", dir: $0.queuedDir) }
         }

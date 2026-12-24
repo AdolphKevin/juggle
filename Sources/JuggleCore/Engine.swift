@@ -133,8 +133,10 @@ public enum Phase: String, Codable {
 
 public struct State: Codable, Equatable {
     public var items: [Item] = []
-    /// 稍后做的，和进行中的一样能有子任务和日期
+    /// 不在手上的：定在今天之后的，和稍后做的。和进行中的一样能有子任务和对话
     public var later: [Item] = []
+    /// 已经按哪一天归过位：定在这天及以前的，到日子时都放进过进行中
+    public var arrangedOn: String?
     public var phase: Phase = .between
     /// 当前专注；到下一轮开始前都保留着，用来问“做到哪了”
     public var mainID: UUID?
@@ -189,6 +191,7 @@ public struct State: Codable, Equatable {
         func get<T: Decodable>(_ k: CodingKeys, _ d: T) throws -> T { try c.decodeIfPresent(T.self, forKey: k) ?? d }
         items = try get(.items, [])
         later = try get(.later, [])
+        arrangedOn = try c.decodeIfPresent(String.self, forKey: .arrangedOn)
         phase = try get(.phase, .between)
         mainID = try c.decodeIfPresent(UUID.self, forKey: .mainID)
         nextID = try c.decodeIfPresent(UUID.self, forKey: .nextID)
@@ -315,9 +318,12 @@ public final class Engine {
     /// 从已完成里拿出来。另起的下一次还没动过，就一并撤掉
     private func undone(_ id: UUID) -> Item? {
         guard let i = state.done.lastIndex(where: { $0.id == id }) else { return nil }
-        let d = state.done.remove(at: i)
-        if let next = d.nextTask { state.later.removeAll { $0.id == next && $0.toms.isEmpty && !$0.subs.contains { $0.done || !$0.toms.isEmpty } } }
-        return d.item
+        if let next = task(state.done[i].nextTask), next.toms.isEmpty, !next.subs.contains(where: { $0.done || !$0.toms.isEmpty }),
+           ![state.mainID, state.nextID].contains(next.id), talks(of: next.id).isEmpty {
+            state.items.removeAll { $0.id == next.id } // 到了日子的已经自己进了进行中
+            state.later.removeAll { $0.id == next.id }
+        }
+        return state.done.remove(at: i).item
     }
 
     public func removeItem(_ id: UUID, at now: Date = Date()) {
@@ -467,7 +473,7 @@ public final class Engine {
         insertionToLater(at: from)
         state.tailID = nil
         // 没选就先当作接着做刚才这件，休息时随时能换
-        if state.nextID == nil, let main {
+        if state.nextID == nil, let main, !isAhead(main, from) { // 改到以后的，就不替你接着做了
             state.nextID = main.id
             state.nextSubID = state.mainSubID
             state.nextIsAuto = true
@@ -506,7 +512,8 @@ public final class Engine {
         guard !name.isEmpty else { return false }
         guard isClockOn else {
             // 写的是已有的任务，就开始那个，不再建一个同名的
-            state.nextID = state.items.first { $0.name == name }?.id ?? addItem(name)
+            state.nextID = open.first { $0.name == name }?.id ?? addItem(name)
+            state.nextID.map(bringIn)
             state.nextSubID = nil
             startClock(now: now)
             return true
@@ -561,8 +568,9 @@ public final class Engine {
 
     public func completeLater(_ id: UUID, at now: Date = Date()) {
         guard let l = state.later.first(where: { $0.id == id }) else { return }
+        let sessions = talks(of: id).map(\.id)
         state.later.removeAll { $0.id == id }
-        finish(l, [], now)
+        finish(l, sessions, now)
     }
 
     public func promoteLater(_ id: UUID) { bringIn(id) }
@@ -577,6 +585,7 @@ public final class Engine {
         prune(before: at.addingTimeInterval(-7 * 86400))
         claimByName()
         guard let x = owner(session: session, dir: dir) else { return }
+        bringIn(x) // 在它的对话里说话，就是在做它
         see(x)
         attend(x, sub(of: session, in: x), at: at, live: live)
     }
@@ -585,6 +594,7 @@ public final class Engine {
     public func attendRecent(_ id: UUID?, now: Date) {
         let last = state.talks.max { $0.saidAt ?? .distantPast < $1.saidAt ?? .distantPast }
         guard let id, let last, owner(of: last) == id, now.timeIntervalSince(last.saidAt ?? .distantPast) < 600 else { return }
+        bringIn(id)
         see(id)
         attend(id, sub(of: last.id, in: id), at: now, live: true)
     }
@@ -594,7 +604,7 @@ public final class Engine {
         let title = title.trimmed
         guard !title.isEmpty, let i = state.talks.firstIndex(where: { $0.id == session }) else { return }
         state.talks[i].title = title
-        for k in state.items.indices where state.items[k].titleFrom == session { state.items[k].name = title.shortName }
+        for it in open where it.titleFrom == session { edit(it.id) { $0.name = title.shortName } }
         for k in state.done.indices where state.done[k].item.titleFrom == session { state.done[k].item.name = title.shortName }
     }
 
@@ -688,9 +698,9 @@ public final class Engine {
 
     /// 单独指定过的对话优先，其次看目录，套着的目录取最近的一层
     public func owner(session: String, dir: String) -> UUID? {
-        if let id = state.sessionItem[session], item(id) != nil { return id }
+        if let id = state.sessionItem[session], task(id) != nil { return id }
         var best: (id: UUID, depth: Int)?
-        for it in state.items {
+        for it in open { // 同一个目录，进行中的优先
             for d in it.dirs where dir == d || dir.hasPrefix(d + "/") {
                 if d.count > best?.depth ?? -1 { best = (it.id, d.count) }
             }
@@ -698,7 +708,12 @@ public final class Engine {
         return best?.id
     }
 
-    private func owner(of t: Talk) -> UUID? { owner(session: t.id, dir: t.dir) }
+    public func owner(of t: Talk) -> UUID? {
+        guard let id = owner(session: t.id, dir: t.dir) else { return nil }
+        // 重复任务做完那次之前的对话，不算到另起的下一次头上
+        if let d = state.done.last(where: { $0.nextTask == id }), t.saidAt ?? .distantPast <= d.at { return nil }
+        return id
+    }
 
     /// 目录名里就带着这件事的名字时，自动归过去
     func claimByName() {
@@ -715,7 +730,7 @@ public final class Engine {
     }
 
     public func claim(dir: String, to id: UUID) {
-        for i in state.items.indices { state.items[i].dirs.removeAll { $0 == dir } }
+        for it in open where it.dirs.contains(dir) { edit(it.id) { $0.dirs.removeAll { $0 == dir } } }
         edit(id) { $0.dirs.append(dir) }
         state.ignoredDirs.removeAll { $0 == dir }
     }
@@ -787,6 +802,7 @@ public final class Engine {
     /// 每秒叫一次。时间到后接着计时，什么时候结束只由人决定，不去猜他在不在。
     /// 选了自动结束的，到点直接休息。电脑睡着的时间不算专注，但也不替人结束。
     public func tick(now: Date) -> EngineEvent? {
+        arrange(now)
         switch state.phase {
         case .running:
             guard let end = state.end, now >= end else { return nil }

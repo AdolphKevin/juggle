@@ -67,7 +67,7 @@ final class AppModel: ObservableObject {
         if date >= nextTitleCheck { nextTitleCheck = date.addingTimeInterval(5); refreshTitles() }
         let event = engine.tick(now: date)
         let reminded = !engine.takeReminders(date).isEmpty
-        if event != nil || reminded || engine.state.aliveAt != state.aliveAt { sync() }
+        if engine.state != state { sync() } // 过了零点，任务会按日期换地方
         if let event { onEvent(event) }
         if reminded { onRemind(event != nil) }
     }
