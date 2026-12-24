@@ -241,9 +241,11 @@ enum SelfTest {
         await knock("UserPromptSubmit", "s1", "/w/sop-board")
         d.toggleClock(); await pause(0.5)
         shot(d.clockPanel, "12-agents")
-        check("认不出的目录只列出来，没有新建任务", m.engine.unclaimed(Date()).map(\.dir) == ["/w/sop-board"] && m.state.items.count == 4, "\(names())")
-        let flow = m.state.items.first { $0.name == "flowboard" }!
-        m.act { $0.claim(dir: "/w/sop-board", to: flow.id) }; await pause(0.4)
+        check("在新目录里说话，马上有了一个没归类的任务，专注换到它", m.engine.main?.name == "sop-board" && m.engine.main?.unsorted == true && m.state.items.count == 5 && bar().contains("  sop-board"), "\(names()) \(bar())")
+        check("小窗顶上就能归类", Probe.frame("pop.sort.sop-board") != nil)
+        let flow = m.state.items.first { $0.name == "flowboard" }!, until = m.state.end
+        m.act { $0.tuck($0.state.mainID!, under: flow.id) }; await pause(0.5)
+        check("归到 flowboard 下成了它的子任务，专注和计时都不断", m.engine.main?.id == flow.id && m.engine.mainSub?.name == "sop-board" && m.state.end == until && bar().contains("  sop-board") && Probe.frame("pop.sort.sop-board") == nil, bar())
         check("归过去后显示在跑", { if case .running = m.engine.status(flow.id) { return true } else { return false } }())
         shot(d.clockPanel, "13-claimed")
         d.toggleClock()
@@ -411,7 +413,7 @@ enum SelfTest {
         let log = URL(fileURLWithPath: ProcessInfo.processInfo.environment["JUGGLE_HOME"]!).appendingPathComponent("t1.jsonl")
         try! Data(#"{"type":"user"}"#.utf8).write(to: log)
         await knock("UserPromptSubmit", "t1", "/w/postcard", log: log.path)
-        check("没归属的地方：只列出来，不新建也不计时", m.state.phase == .between && m.engine.unclaimed(Date()).first?.dir == "/w/postcard")
+        check("新目录里说一句话，就有了任务，马上开始专注，暂用目录名", m.state.phase == .running && bar().hasSuffix("  postcard") && m.engine.main?.unsorted == true, bar())
         d.showClock(auto: true); await pause(0.4) // 不拿键盘，免得和另一段抢
         shot(d.clockPanel, "14-stray-no-title")
         await tap("pop.tasks", d.clockPanel)
@@ -421,14 +423,15 @@ enum SelfTest {
         shot(w, "14-panel-stray")
         /// 中间一栏右边离窗口还有多远
         func gap() -> CGFloat { w.contentView!.bounds.width - (Probe.frame("middle")?.maxX ?? 0) }
-        check("未归类对话没有详情，中间铺满，不留空栏", abs(gap()) < 1, "\(gap())")
+        check("归类前列在未归类里，右边有详情，两处都能归类", abs(gap() - 348) < 1 && Probe.frame("sort.postcard") != nil && Probe.frame("head.sort.postcard") != nil, "\(gap())")
         await tap("section.now", w)
-        check("有任务时右边是详情", abs(gap() - 348) < 1, "\(gap())")
+        check("进行中里也有它", Probe.frame("sort.postcard") != nil && Probe.frame("play.flowboard") != nil)
+        shot(w, "14-panel-now")
         await tap("section.later", w)
         check("空的分类也铺满，说明为什么空", abs(gap()) < 1 && Probe.frame("empty") != nil && Probe.frame("newTask") != nil, "\(gap())")
-        await tap("section.stray", w)
-        await tap("promote.postcard", w)
-        check("点“加入进行中”，马上开始专注它，暂用目录名", m.state.phase == .running && bar().hasSuffix("  postcard"), bar())
+        m.act { $0.standAlone($0.state.mainID!) }; await tap("section.stray", w)
+        check("说了单独算，未归类里就没有了，中间铺满", abs(gap()) < 1 && Probe.frame("empty") != nil && m.engine.main?.name == "postcard", "\(gap())")
+        await tap("section.now", w)
         await knock("Stop", "t1", "/w/postcard", "好了", log: log.path)
         try! Data((#"{"type":"user"}"# + "\n" + #"{"type":"ai-title","aiTitle":"postcard 首页改成两栏的方案与风险评估","sessionId":"t1"}"# + "\n").utf8).write(to: log)
         await pause(6)
@@ -438,7 +441,7 @@ enum SelfTest {
         print("结束它")
         let id = m.engine.main!.id
         m.act { $0.removeItem(id) }; await pause(0.4)
-        check("不再回到“还没归到任务的对话”", !m.engine.unclaimed(Date()).contains { $0.dir == "/w/postcard" })
+        check("没有别的冒出来", !m.engine.open.contains { $0.dirs.contains("/w/postcard") || $0.unsorted })
         d.hideClock(); await pause(0.2); d.showClock(auto: true); await pause(0.4)
         shot(d.clockPanel, "16-today")
         await tap("section.done", w)
@@ -545,9 +548,10 @@ enum SelfTest {
         check("改回今天，又在进行中", Probe.frame("check.flowboard") != nil)
         await knock("UserPromptSubmit", "s1", "/w/scratch")
         await tap("section.stray", w)
-        let listed = m.engine.unclaimed(Date()).contains { $0.dir == "/w/scratch" }
-        await tap("ignore.scratch", w)
-        check("未归类对话可以忽略", listed && !m.engine.unclaimed(Date()).contains { $0.dir == "/w/scratch" })
+        let listed = Probe.frame("sort.scratch") != nil && m.engine.main?.name == "scratch"
+        m.act { $0.ignore($0.state.mainID!) }
+        await knock("UserPromptSubmit", "s2", "/w/scratch")
+        check("忽略了这个目录，再去说话也不算任务", listed && !m.engine.open.contains { $0.name == "scratch" } && Probe.frame("sort.scratch") == nil)
         w.close()
 
         // 放在最后：不碰窗口，也不推迟前面的步骤，免得和同时跑的几段撞上
@@ -588,7 +592,7 @@ enum SelfTest {
         for x in ["wait", "plan", "stray"] { await tap("section." + x, w); shot(w, "54-" + x + "-light") }
         await tap("section.settings", w); w.appearance = NSAppearance(named: .aqua); await pause(0.3); shot(w, "54-settings-light")
         w.appearance = NSAppearance(named: .darkAqua); await tap("section.stray", w)
-        if let n = Probe.names.first(where: { $0.hasPrefix("move.") }) { await hovered(n, "55-stray-hover") }
+        if let n = Probe.names.first(where: { $0.hasPrefix("sort.") }) { await hovered(n, "55-stray-hover") }
         w.appearance = nil; w.close(); await pause(0.2)
     }
 

@@ -38,6 +38,8 @@ public struct Sub: Codable, Identifiable, Equatable {
     /// 已经替你打开对话，还没等到它的第一声
     public var handedTo: String?
     public var toms: [Tom] = []
+    /// 归类过来的，名字还跟着对话的标题走；自己改过名就不跟了
+    public var titleFrom: String?
 
     public init(name: String) { self.name = name }
 
@@ -50,6 +52,7 @@ public struct Sub: Codable, Identifiable, Equatable {
         queuedDir = try c.decodeIfPresent(String.self, forKey: .queuedDir)
         handedTo = try c.decodeIfPresent(String.self, forKey: .handedTo)
         toms = try c.decodeIfPresent([Tom].self, forKey: .toms) ?? []
+        titleFrom = try c.decodeIfPresent(String.self, forKey: .titleFrom)
     }
 }
 
@@ -92,7 +95,7 @@ public extension Engine {
 
     func renameSub(_ item: UUID, _ sub: UUID, to name: String) {
         guard !name.trimmed.isEmpty else { return }
-        editSub(item, sub) { $0.name = name.trimmed }
+        editSub(item, sub) { $0.name = name.trimmed; $0.titleFrom = nil }
     }
 
     /// 完成或放回。完成的正好是手上这个，就接着专注整个任务，计时不停
@@ -283,7 +286,7 @@ public extension Engine {
         edit(id) { it in
             it.due = day
             it.monthDay = day.flatMap { Int($0.suffix(2)) }
-            if day == nil { it.repeats = nil }
+            if day == nil { it.repeats = nil } else { it.unsorted = false } // 给它定了日期，就是当成单独的任务
         }
         guard let it = task(id), it.due != nil else { return }
         if !isAhead(it, now) { bringIn(id); return }
@@ -302,7 +305,7 @@ public extension Engine {
         state.arrangedOn = today
     }
 
-    func setRemind(_ id: UUID, _ at: Date?) { edit(id) { $0.remind = at; $0.reminded = 0 } }
+    func setRemind(_ id: UUID, _ at: Date?) { edit(id) { $0.remind = at; $0.reminded = 0; if at != nil { $0.unsorted = false } } }
 
     /// 重复要有起点，没定日期就从今天算
     func setRepeat(_ id: UUID, _ r: Repeat?, now: Date = Date()) {

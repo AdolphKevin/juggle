@@ -84,6 +84,7 @@ struct ClockPanelView: View {
                         IconButton(icon: Icon.later, hint: "稍后做：先放下，回到 \(main.name)", say: $headHint) { model.act { $0.insertionToLater() } }.probe("pop.later")
                         CheckButton(hint: "完成，回到 \(main.name)", say: $headHint) { model.act { $0.returnToMain() } }.probe("pop.return")
                     } else {
+                        if main.unsorted { SortMenu(model: model, item: main, say: $headHint).probe("pop.sort." + main.name) }
                         if waiting {
                             IconButton(icon: Icon.glance, hint: "看过了：知道进展，先放着", say: $headHint) { act { $0.glance(main.id) } }.probe("pop.glance." + main.name)
                         }
@@ -179,20 +180,6 @@ struct ClockPanelView: View {
                     }
             }
             .padding(.leading, 14).padding(.trailing, 14).frame(height: 36) }
-            let strays = engine.unclaimed(model.now).count
-            if strays > 0 {
-                Button { model.section = .stray; openTasks() } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "bubble.left").font(.system(size: 11)).frame(width: BallButton.slot)
-                        Text("\(strays) 个对话没归类")
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-                    }
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-                    .padding(.leading, 14).padding(.trailing, 24).frame(height: 32).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).probe("pop.strays")
-            }
         }
     }
 
@@ -329,7 +316,7 @@ struct StateLine: View {
     var body: some View {
         let state = TaskState(model: model, item: item)
         let isMain = model.engine.isClockOn && model.state.mainID == item.id
-        let seen = place ?? (isNext ? "下一轮专注" : isMain ? "当前专注" : state.unseen == 0 ? "刚看过" : "\(state.unseen) 轮没看")
+        let seen = (item.unsorted ? "没归类 · " : "") + (place ?? (isNext ? "下一轮专注" : isMain ? "当前专注" : state.unseen == 0 ? "刚看过" : "\(state.unseen) 轮没看"))
         let plain = inPanel ? AnyShapeStyle(Look.dim) : AnyShapeStyle(.secondary)
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 0) {
@@ -395,6 +382,7 @@ struct ItemRow: View {
             }
             Spacer(minLength: 8)
             HStack(spacing: 2) {
+                if item.unsorted { SortMenu(model: model, item: item, say: $hint).probe("pop.sort." + item.name) }
                 IconButton(icon: Icon.glance, hint: "看过了：知道进展，先放着", say: $hint) { act { $0.glance(item.id) } }
                     .disabled(!state.needsLook).probe("pop.glance." + item.name)
                 CheckButton(hint: "完成这个任务", say: $hint) { act { $0.removeItem(item.id) } }.probe("pop.done." + item.name)
@@ -427,6 +415,40 @@ struct ItemRow: View {
         draft = item.name
         renaming = true
         nameFocused = true
+    }
+}
+
+// MARK: - 没归类的：单独算，还是归到哪个任务下。小窗和任务面板里一样
+
+struct SortMenu: View {
+    @ObservedObject var model: AppModel
+    let item: Item
+    @Binding var say: String?
+    /// 忽略要先问一句，小窗里问不了，只放在任务面板里
+    var canIgnore = false
+
+    @SwiftUI.State private var ignoring = false
+
+    private func act(_ change: @escaping (Engine) -> Void) { say = nil; withAnimation(.snappy) { model.act(change) } }
+
+    var body: some View {
+        let others = model.state.items.filter { $0.id != item.id && !$0.unsorted }
+        IconMenu(icon: Icon.move, hint: "归类：归到别的任务下，或者单独算", say: $say) {
+            Button("单独算一个任务") { act { $0.standAlone(item.id) } }
+            Section(others.isEmpty ? "还没有别的任务可以归" : "归到任务下，成为子任务") { targets(others, withDirs: true) }
+            if !others.isEmpty { Menu("只归这次的，以后这个目录不算") { targets(others, withDirs: false) } }
+            if canIgnore {
+                Divider()
+                Button("忽略这个目录…", role: .destructive) { ignoring = true }
+            }
+        }
+        .confirmationDialog("以后不把“\(item.dirs.map { ($0 as NSString).lastPathComponent }.joined(separator: "、"))”里的对话算成任务？", isPresented: $ignoring) {
+            Button("忽略", role: .destructive) { act { $0.ignore(item.id) } }
+        } message: { Text("“\(item.name)”和它的番茄钟记录会一起删掉，不能恢复。") }
+    }
+
+    private func targets(_ others: [Item], withDirs: Bool) -> some View {
+        ForEach(others) { it in Button(it.name) { act { $0.tuck(item.id, under: it.id, withDirs: withDirs) } } }
     }
 }
 

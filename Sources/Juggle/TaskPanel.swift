@@ -5,7 +5,7 @@ import JuggleHooks
 /// 任务面板：左边分类，中间任务，右边详情。设置也在这里，用同样的分栏
 struct TaskPanelView: View {
     enum Section: String, CaseIterable {
-        case now = "进行中", wait = "等你处理", plan = "已安排", later = "稍后做", done = "已完成", stray = "未归类对话", settings = "设置"
+        case now = "进行中", wait = "等你处理", plan = "已安排", later = "稍后做", done = "已完成", stray = "未归类", settings = "设置"
         var icon: (name: String, color: Color) {
             switch self {
             case .now: return ("clock", .red)
@@ -13,7 +13,7 @@ struct TaskPanelView: View {
             case .plan: return ("calendar", .purple)
             case .later: return ("tray", .blue)
             case .done: return ("checkmark.circle", .green)
-            case .stray: return ("bubble.left", .gray)
+            case .stray: return ("folder", .gray)
             case .settings: return ("gearshape", .gray)
             }
         }
@@ -59,7 +59,8 @@ struct TaskPanelView: View {
         case .plan: return s.later.filter { e.isAhead($0, model.now) }.sorted { $0.due! < $1.due! }
         case .later: return s.later.filter { !e.isAhead($0, model.now) }
         case .done: return e.doneByDay(model.now).flatMap { $0.items.map(\.item) }
-        case .stray, .settings: return []
+        case .stray: return (e.sortedItems + s.later).filter(\.unsorted)
+        case .settings: return []
         }
     }
 
@@ -77,7 +78,7 @@ struct TaskPanelView: View {
                         Text(x.rawValue)
                         Spacer(minLength: 4)
                         if x != .settings {
-                            Text("\(x == .stray ? e.unclaimed(model.now).count : items(x).count)").font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim)
+                            Text("\(items(x).count)").font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim)
                         }
                     }
                     .padding(.horizontal, 10).frame(height: 36)
@@ -114,11 +115,7 @@ struct TaskPanelView: View {
                         .onSubmit(add).probe("newTask")
                 }
                 VStack(spacing: 5) {
-                    if section == .stray {
-                        let strays = e.unclaimed(model.now)
-                        ForEach(strays) { StrayRow(model: model, stray: $0) }
-                        if strays.isEmpty { empty("今天的对话都归好了", "在新地方跟 Agent 说话，会先列在这里") }
-                    } else if section == .done {
+                    if section == .done {
                         let days = e.doneByDay(model.now)
                         ForEach(days) { day in
                             Text(day.title).font(.system(size: 12)).foregroundStyle(Look.dim)
@@ -139,6 +136,7 @@ struct TaskPanelView: View {
                             case .wait: empty("没有任务在等你", "Agent 停下来等你处理时，会出现在这里")
                             case .plan: empty("还没有已安排的任务", "定在今天之后的放在这里，到了那天自己回到进行中")
                             case .later: empty("没有稍后做的任务", "不急的先记在这里")
+                            case .stray: empty("都归好了", "在新目录里跟 Agent 说话就有了一个任务，归类前也列在这里")
                             default: empty("手上还没有任务", "在上面写一个，回车就加进来")
                             }
                         }
@@ -257,7 +255,7 @@ struct TaskPanelView: View {
     @ViewBuilder private var detail: some View {
         if section == .settings {
             column(AgentSettings())
-        } else if section != .stray, let it = shown {
+        } else if let it = shown {
             column(TaskDetail(model: model, item: it, done: e.task(it.id) == nil, stay: { picked = it.id }).id(it.id))
         }
     }
@@ -356,6 +354,7 @@ struct TaskActions: View {
     var body: some View {
         let state = TaskState(model: model, item: item)
         HStack(spacing: 2) {
+            if !done, item.unsorted { SortMenu(model: model, item: item, say: $say, canIgnore: true).probe(tag + "sort." + item.name) }
             if !done, model.engine.item(item.id) != nil || state.waiting != nil {
                 IconButton(icon: Icon.glance, hint: "看过了：知道进展，先放着", say: $say) { say = nil; withAnimation(.snappy) { model.act { $0.glance(item.id) } } }
                     .disabled(!state.needsLook).probe(tag + "glance." + item.name)
@@ -410,47 +409,6 @@ extension AppModel {
             act { e in
                 if done { e.reopen(item.id) } else if e.item(item.id) != nil { e.removeItem(item.id) } else { e.completeLater(item.id) }
             }
-        }
-    }
-}
-
-// MARK: - 还没归到任务的对话
-
-struct StrayRow: View {
-    @ObservedObject var model: AppModel
-    let stray: Unclaimed
-
-    @SwiftUI.State private var hint: String?
-
-    private func act(_ change: @escaping (Engine) -> Void) { hint = nil; withAnimation(.snappy) { model.act(change) } }
-
-    var body: some View {
-        let dir = (stray.dir as NSString).lastPathComponent
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(stray.title.isEmpty ? dir : stray.title.shortName).font(.system(size: 14)).lineLimit(1)
-                Text(stray.title.isEmpty ? (stray.dir as NSString).abbreviatingWithTildeInPath : dir)
-                    .font(.system(size: 12)).foregroundStyle(Look.dim).lineLimit(1).truncationMode(.middle).explained(by: hint)
-            }
-            .help(stray.title.isEmpty ? stray.dir : stray.title + "\n" + stray.dir)
-            Spacer(minLength: 8)
-            HStack(spacing: 2) {
-                IconButton(icon: Icon.add, hint: "加入进行中", say: $hint) { act { $0.attendRecent($0.promote(dir: stray.dir), now: Date()) } }.probe("promote." + dir)
-                IconMenu(icon: Icon.move, hint: "归到已有的任务", say: $hint) {
-                    SwiftUI.Section("这个目录的对话都归到") { targets { $0.claim(dir: stray.dir, to: $1) } }
-                    SwiftUI.Section("只把这个对话归到") { targets { $0.claim(session: stray.session, to: $1) } }
-                }
-                .disabled(model.state.items.isEmpty).probe("move." + dir)
-                IconButton(icon: Icon.ignore, hint: "忽略这个目录", say: $hint) { act { $0.ignore(dir: stray.dir) } }.probe("ignore." + dir)
-            }
-        }
-        .padding(.horizontal, 12).frame(minHeight: 50)
-        .card()
-    }
-
-    private func targets(_ claim: @escaping (Engine, UUID) -> Void) -> some View {
-        ForEach(model.state.items) { it in
-            Button(it.name) { act { claim($0, it.id); $0.attendRecent(it.id, now: Date()) } }
         }
     }
 }
