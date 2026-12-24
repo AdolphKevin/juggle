@@ -11,6 +11,8 @@ final class AppModel: ObservableObject {
     let engine: Engine
     /// 要告诉你的一句话，比如没能打开对话
     @Published var notice: String?
+    /// 从小窗点“没归类的对话”过来，面板直接打开那一栏
+    @Published var wantStrays = false
     var onEvent: (EngineEvent) -> Void = { _ in }
     /// 有提醒到点了；quiet：同一刻已经响过铃
     var onRemind: (_ quiet: Bool) -> Void = { _ in }

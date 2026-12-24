@@ -43,9 +43,16 @@ struct TaskPanelView: View {
         .font(.system(size: 13))
         .background(Look.page)
         .frame(minWidth: 880, minHeight: 540)
+        .onAppear(perform: goToStrays).onChange(of: model.wantStrays) { goToStrays() }
         .alert("Juggle", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
             Button("知道了") { model.notice = nil }
         } message: { Text(model.notice ?? "") }
+    }
+
+    private func goToStrays() {
+        guard model.wantStrays else { return }
+        section = .stray
+        model.wantStrays = false
     }
 
     // MARK: 分类

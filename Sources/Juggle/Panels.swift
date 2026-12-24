@@ -29,6 +29,7 @@ final class FloatingPanel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         animationBehavior = .none
+        allowsToolTipsWhenApplicationIsInactive = true // 平时都是别的应用在前台
 
         let host = FirstClickHost(rootView: AnyView(
             view

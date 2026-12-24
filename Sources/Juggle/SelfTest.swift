@@ -20,8 +20,21 @@ enum SelfTest {
             // 两段互不依赖，各用各的数据，可以同时跑
             if ProcessInfo.processInfo.environment["JG_PART"] == "look" { // 只看专注时的小窗，不拿键盘
                 d.showClock(auto: true); await pause(0.6)
-                check("专注时小窗列着全部进行中的任务", ["flowboard", "kb-unanswered", "metrics"].allSatisfy { Probe.frame("pop.glance." + $0) != nil })
-                shot(d.clockPanel, "40-look")
+                let m = d.model
+                check("专注的在顶上，其余的都列着", Probe.frame("pop.done.核对指标口径") != nil && ["flowboard", "metrics", "登录页"].allSatisfy { Probe.frame("pop.glance." + $0) != nil })
+                for (name, look) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
+                    d.clockPanel.appearance = NSAppearance(named: look); await pause(0.3)
+                    shot(d.clockPanel, "40-running-" + name)
+                }
+                for n in ["pop.done.核对指标口径", "pop.tasks", "pop.new", "pop.glance.metrics", "pop.focus.flowboard"] {
+                    for _ in 0..<12 { hover(n, d.clockPanel); await pause(0.03) }; shot(d.clockPanel, "40-hover-" + n.split(separator: ".")[1])
+                }
+                d.clockPanel.appearance = nil
+                m.act { _ = $0.doNow("整理设计给同事") }; await pause(0.3); shot(d.clockPanel, "41-insert")
+                m.act { $0.returnToMain(); $0.forgetRemoved() }
+                fastForward(m, 1001); await pause(0.4); shot(d.clockPanel, "42-overtime")
+                m.act { $0.rest(now: Date()); $0.chooseMain($0.state.items.first { $0.name == "metrics" }!.id) }; await pause(0.4)
+                shot(d.clockPanel, "43-resting")
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "timeup" {
                 await timeUp(d)
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "panel" {
@@ -410,6 +423,20 @@ enum SelfTest {
         print("没点开始，直接去 Agent 里说话")
         await knock("UserPromptSubmit", "k1", "/w/kb-unanswered")
         check("自动开始专注那件", m.state.phase == .running && bar().hasSuffix("  kb-unanswered") && !d.clockPanel.isVisible, bar())
+
+        print("小窗里的图标按钮")
+        d.showClock(auto: true); await pause(0.4)
+        await tap("pop.done.flowboard", d.clockPanel)
+        check("点对勾就完成，专注的不受影响", !m.state.items.contains { $0.name == "flowboard" } && m.engine.main?.name == "kb-unanswered")
+        await tap("pop.undo", d.clockPanel)
+        check("点错了能撤销", m.state.items.contains { $0.name == "flowboard" })
+        await tap("pop.glance.metrics", d.clockPanel)
+        check("点眼睛就算看过了", m.engine.unseen(m.state.items.first { $0.name == "metrics" }!) == 0)
+        await tap("pop.focus.metrics", d.clockPanel); await pause(0.6) // 等移走的那行动画走完
+        check("点播放就换过去，刚才那个回到列表里", m.engine.main?.name == "metrics" && Probe.frame("pop.focus.kb-unanswered") != nil && Probe.frame("pop.focus.metrics") == nil)
+        await tap("pop.done.metrics", d.clockPanel)
+        check("顶上的对勾完成正在专注的，计时不停", m.engine.main == nil && m.state.phase == .running && m.engine.doneToday(Date()).contains { $0.item.name == "metrics" })
+        d.hideClock()
     }
 
     /// 任务面板：子任务、番茄钟、日期、交给 Agent、Agent 自己来取
@@ -579,6 +606,13 @@ enum SelfTest {
         let f = fields(w)
         guard f.indices.contains(i) else { check("找到输入框 \(i)", false, "\(f.count)"); return }
         await click(at: CGPoint(x: f[i].minX + 20, y: f[i].midY), w)
+    }
+
+    /// 鼠标移到控件上，不动真的光标
+    static func hover(_ name: String, _ w: NSWindow) {
+        guard let f = Probe.frame(name) else { check("找到 \(name)", false, "\(Probe.names)"); return }
+        w.contentView!.mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: CGPoint(x: f.midX, y: f.midY), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
     }
 
     /// 按名字点控件的正中间
