@@ -21,14 +21,14 @@ struct TaskDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top, spacing: 6) {
-                    TaskCheck(model: model, item: item, done: done, say: $hint, tag: "head.").padding(.leading, -6).padding(.top, -3)
+                    if !done { FocusButton(model: model, item: item, near: true, say: $hint).probe("head.play." + item.name).padding(.leading, -6).padding(.top, -2) }
                     VStack(alignment: .leading, spacing: 4) {
                         EditableName(name: item.name, size: 17, weight: .semibold, struck: done, editing: $renaming) { n in model.act { $0.rename(item.id, to: n) } }
                             .onTapGesture(count: 2) { if !done { renaming = true } }
                         TaskLine(model: model, item: item, done: done, showWords: false).explained(by: hint)
                     }
                     Spacer(minLength: 0)
-                    TaskActions(model: model, item: item, done: done, say: $hint, tag: "head.").padding(.top, -3)
+                    TaskActions(model: model, item: item, done: done, say: $hint, tag: "head.").padding(.top, -3).padding(.trailing, -6)
                 }
                 if !done { NoteField(model: model, item: item, label: "做到哪了") }
                 else if !item.note.isEmpty { Text("做到：" + item.note).foregroundStyle(Look.dim) }
@@ -174,6 +174,7 @@ struct SubRow: View {
 
     @SwiftUI.State private var renaming = false
     @SwiftUI.State private var overLine = false
+    @SwiftUI.State private var hovering = false
     @SwiftUI.State private var hint: String?
 
     private var e: Engine { model.engine }
@@ -183,24 +184,31 @@ struct SubRow: View {
         let status = e.status(of: sub)
         HStack(alignment: .top, spacing: 6) {
             Group {
-                if sub.suggestedBy == nil {
-                    CheckButton(on: sub.done, hint: sub.done ? "放回，接着做" : "完成这个子任务", say: $hint) { act { $0.setSub(item.id, sub.id, done: !sub.done) } }
-                        .disabled(locked).probe("subcheck." + sub.name)
+                if sub.suggestedBy == nil && !sub.done && !locked {
+                    FocusButton(model: model, item: item, sub: sub, near: hovering, say: $hint).probe("subplay." + sub.name)
                 } else {
-                    Color.clear.frame(width: 28, height: 28) // 还不是子任务，没有完成可言
+                    Color.clear.frame(width: BallButton.slot, height: BallButton.slot) // 做完的、还没加入的，没有专注可言
                 }
             }
-            .padding(.leading, -6).padding(.top, -5)
+            .padding(.leading, -6).padding(.top, -9)
             VStack(alignment: .leading, spacing: 4) {
                 EditableName(name: sub.name, size: 14, struck: sub.done, editing: $renaming) { n in model.act { $0.renameSub(item.id, sub.id, to: n) } }
                     .onTapGesture(count: 2) { if !locked { renaming = true } }
                 small(status).explained(by: hint)
             }
             Spacer(minLength: 0)
-            if !locked { actions(status).padding(.top, -5) }
+            HStack(spacing: 2) {
+                if !locked { actions(status) }
+                if sub.suggestedBy == nil {
+                    CheckButton(on: sub.done, hint: sub.done ? "放回，接着做" : "完成这个子任务", say: $hint) { act { $0.setSub(item.id, sub.id, done: !sub.done) } }
+                        .disabled(locked).probe("subcheck." + sub.name)
+                }
+            }
+            .padding(.top, -5).padding(.trailing, -6)
         }
         .padding(.vertical, 10)
         .contentShape(Rectangle())
+        .onHover { hovering = $0 }
         .contextMenu {
             if !locked {
                 Button("改名") { renaming = true }
@@ -261,26 +269,19 @@ struct SubRow: View {
                 IconButton(icon: Icon.ignore, hint: "忽略这条建议", say: $hint) { act { $0.removeSub(item.id, sub.id) } }.probe("ignore." + sub.name)
             case .todo:
                 IconButton(icon: Icon.hand, hint: "交给 Agent", say: $hint) { hint = nil; hand() }.probe("hand." + sub.name)
-                focus
             case .queued, .opening:
                 if let id = model.pendingLaunch(sub) {
                     IconButton(icon: Icon.copy, hint: "复制命令，粘到终端里执行", say: $hint) { Launcher.copy(id) }.probe("copy." + sub.name)
                 }
                 release("收回，先不交给它")
-                focus
             case .running, .waiting, .seen:
                 release("收回，不再算它的对话")
-                focus
             }
         }
     }
 
     private func release(_ say: String) -> some View {
         IconButton(icon: Icon.back, hint: say, say: $hint) { hint = nil; withAnimation(.snappy) { model.release(item, sub) } }.probe("release." + sub.name)
-    }
-
-    private var focus: some View {
-        FocusButton(model: model, item: item.id, sub: sub.id, say: $hint).probe("subplay." + sub.name)
     }
 }
 

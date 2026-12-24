@@ -32,19 +32,18 @@ struct IconButton: View {
     }
 }
 
-/// 每行最左边的圆圈：空的点了就完成，打了勾的点一下放回
+/// 每行最右边的对勾：点了就完成，已完成的点一下放回
 struct CheckButton: View {
     var on = false
     let hint: String
     var say: Binding<String?>?
     var action: () -> Void
 
-    @Environment(\.isEnabled) private var enabled
     @SwiftUI.State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: on ? "checkmark.circle.fill" : hovering && enabled ? "checkmark.circle" : "circle").font(.system(size: 16))
+            Image(systemName: on ? "checkmark.circle.fill" : "checkmark.circle").font(.system(size: 15))
         }
         .buttonStyle(IconLook(hovering: hovering))
         .modifier(Says(hint: hint, say: say, hovering: $hovering))
@@ -82,7 +81,7 @@ private struct IconLook: ButtonStyle {
     }
 }
 
-private struct Says: ViewModifier {
+struct Says: ViewModifier {
     let hint: String
     let say: Binding<String?>?
     @Binding var hovering: Bool

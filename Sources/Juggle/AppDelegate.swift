@@ -11,7 +11,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private(set) var clockPanel: FloatingPanel!
     private(set) var capturePanel: FloatingPanel?
     private(set) var returnPanel: FloatingPanel?
-    private(set) var settingsWindow: NSWindow?
     private(set) var tasksWindow: NSWindow?
     private(set) var hotKey: HotKey!
     private var bag = Set<AnyCancellable>()
@@ -246,11 +245,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     // MARK: 任务面板
 
     @objc func openTasks() {
+        if model.section == .settings { model.section = .now }
+        showPanel()
+    }
+
+    /// 设置也在任务面板里
+    @objc func openSettings() {
+        model.section = .settings
+        showPanel()
+    }
+
+    private func showPanel() {
         hideClock()
         if tasksWindow == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 720),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: true)
-            w.contentViewController = NSHostingController(rootView: TaskPanelView(model: model, openSettings: { [weak self] in self?.openSettings() }))
+            w.contentViewController = NSHostingController(rootView: TaskPanelView(model: model, hotKey: hotKey))
             w.title = "Juggle"
             w.isReleasedWhenClosed = false
             w.delegate = self
@@ -259,8 +269,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             w.setFrameAutosaveName("tasks")
             tasksWindow = w
         }
-        #if SELFTEST // 这两段只点不打字，不抢正在用电脑的人的键盘
-        if ["agents", "looks"].contains(ProcessInfo.processInfo.environment["JG_PART"]) { tasksWindow?.orderFrontRegardless(); return }
+        #if SELFTEST // 这几段不抢正在用电脑的人的键盘
+        if ["agents", "looks", "timeup"].contains(ProcessInfo.processInfo.environment["JG_PART"]) { tasksWindow?.orderFrontRegardless(); return }
         #endif
         NSApp.setActivationPolicy(.regular) // 开着面板时能用 ⌘Tab 切回来，关了就只留菜单栏
         NSApp.activate(ignoringOtherApps: true)
@@ -269,31 +279,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func windowWillClose(_ note: Notification) {
         guard note.object as? NSWindow === tasksWindow else { return }
+        hotKey.stopRecording()
         NSApp.setActivationPolicy(.accessory)
     }
 
     /// 面板开着时点程序坞图标
-    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { openTasks(); return false }
-
-    // MARK: 设置窗口
-
-    @objc func openSettings() {
-        hideClock()
-        if settingsWindow?.isVisible != true { // 每次重新打开都读一遍最新状态
-            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(model: model, hotKey: hotKey)))
-            w.title = "Juggle 设置"
-            w.styleMask = [.titled, .closable]
-            w.isReleasedWhenClosed = false
-            w.center()
-            settingsWindow = w
-        }
-        #if SELFTEST
-        settingsWindow?.orderFrontRegardless() // 不抢正在用电脑的人的键盘
-        #else
-        NSApp.activate(ignoringOtherApps: true)
-        settingsWindow?.makeKeyAndOrderFront(nil)
-        #endif
-    }
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { showPanel(); return false }
 
     @objc private func quit() { NSApp.terminate(nil) }
 

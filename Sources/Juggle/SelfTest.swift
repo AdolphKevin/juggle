@@ -138,12 +138,13 @@ enum SelfTest {
         check("小窗自己落下来，但不抢键盘", d.clockPanel.isVisible && !d.clockPanel.isKeyWindow)
         check("菜单栏变成时间到，还在计时", m.state.phase == .overtime && bar() == "时间到 +00:00  kb-unanswered", bar())
         check("metrics 4 轮没看，排最前", names().first == "metrics" && m.engine.unseen(m.engine.sortedItems[0]) == 4, "\(names())")
+        check("专注力图标写着 4 轮没看，超时中的仍是当前专注", m.ball(m.engine.sortedItems[0]) == .away(4) && m.engine.main.map { m.ball($0) } == .held && Probe.frame("pop.held") != nil)
         shot(d.clockPanel, "06-ended")
 
         await tap("pop.glance.flowboard", d.clockPanel)
         check("没焦点时第一次点击就生效：flowboard 看过了", m.state.items.first { $0.name == "flowboard" }.map(m.engine.unseen) == 0)
         await tap("pop.focus.metrics", d.clockPanel)
-        check("选 metrics 当下一轮专注", m.engine.next?.name == "metrics", m.engine.next?.name ?? "nil")
+        check("选 metrics 当下一轮专注，图标变红", m.engine.next.map { $0.name == "metrics" && m.ball($0) == .next } == true, m.engine.next?.name ?? "nil")
         await clickField(0, d.clockPanel)
         check("点输入框时才拿键盘", d.clockPanel.isKeyWindow)
         selectAll(d.clockPanel); type("数据量已确认，等评审", d.clockPanel); await pause(0.2)
@@ -257,28 +258,20 @@ enum SelfTest {
         check("右键菜单只有任务面板、设置和退出", d.makeMenu().items.map(\.title) == ["任务面板", "设置…", "", "退出 Juggle"], "\(d.makeMenu().items.map(\.title))")
         d.showClock(auto: true); await pause(0.4)
         await tap("pop.settings", d.clockPanel)
-        guard let w = d.settingsWindow, w.isVisible else { check("点齿轮打开设置窗口", false); return }
-        check("点齿轮打开设置窗口，小窗收起", !d.clockPanel.isVisible)
-        await pause(0.4)
+        guard let w = d.tasksWindow, w.isVisible else { check("点齿轮打开设置", false); return }
+        check("点齿轮，在任务面板里打开设置，小窗收起", !d.clockPanel.isVisible && m.section == .settings)
+        w.setContentSize(NSSize(width: 1080, height: 720)); await pause(0.4); shot(w, "20-settings-panel")
+        w.setContentSize(NSSize(width: 1080, height: 900)); await pause(0.4) // 够高才不用滚动，下面按位置点
         shot(w, "20-settings")
-        /// 某类控件在窗口里的位置，从上到下
-        func find(_ kind: String) -> [CGRect] {
-            func all(_ v: NSView) -> [NSView] { v.className.contains(kind) ? [v] : v.subviews.flatMap(all) } // 只要最外层，里面还有同名的零件
-            return all(w.contentView!).map { $0.convert($0.bounds, to: nil) }.sorted { $0.midY > $1.midY }
-        }
-        func press(_ kind: String, _ i: Int, x: CGFloat = 0.5, y: CGFloat = 0.5) async {
-            let r = find(kind)
-            guard r.indices.contains(i) else { check("找到第 \(i) 个 \(kind)", false, "\(r.count)"); return }
-            await click(at: CGPoint(x: r[i].minX + r[i].width * x, y: r[i].minY + r[i].height * y), w)
-        }
-        await press("Stepper", 0, y: 0.75)
+        check("设置和任务用同样的分栏，计时条还在", Probe.frame("set.work.more") != nil && Probe.frame("set.agent.codex") != nil && Probe.frame("dock.start") != nil)
+        await tap("set.work.more", w)
         check("专注时长加一档：30 分钟", m.state.workMinutes == 30, "\(m.state.workMinutes)")
-        await press("Stepper", 0, y: 0.25); await press("Stepper", 0, y: 0.25)
+        await tap("set.work.less", w); await tap("set.work.less", w)
         check("减两档：20 分钟", m.state.workMinutes == 20, "\(m.state.workMinutes)")
 
-        for (i, name) in ["时间到", "休息结束"].enumerated() {
+        for (id, name) in [("focusEnd", "时间到"), ("restEnd", "休息结束")] {
             let before = Chime.playing
-            await press("SwiftUIAppKitButton", i)
+            await tap("set.try." + id, w)
             check("点“\(name)”的试听，马上响", Chime.playing !== before && Chime.playing?.isPlaying == true)
         }
         let before = Chime.playing
@@ -289,9 +282,9 @@ enum SelfTest {
         check("音量变了就存下来，并响一声", Chime.volume == 0.25 && Chime.playing !== before, "\(Chime.volume)")
 
         /// 下拉菜单里选一项
-        func choose(_ popup: Int, _ title: String) async {
+        func choose(_ popup: String, _ title: String) async {
             func all(_ v: NSView) -> [NSPopUpButton] { (v as? NSPopUpButton).map { [$0] } ?? v.subviews.flatMap(all) }
-            let p = all(w.contentView!).sorted { $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY }[popup]
+            guard let at = Probe.frame("set.tone." + popup), let p = all(w.contentView!).first(where: { at.intersects($0.convert($0.bounds, to: nil)) }) else { check("找到提示音菜单 \(popup)", false, "\(Probe.names)"); return }
             // 内容在打开的那一刻才生成，所以真的打开它，选完就收
             var titles: [String] = []
             let t = Timer(timeInterval: 0.15, repeats: false) { _ in
@@ -301,14 +294,14 @@ enum SelfTest {
             }
             RunLoop.main.add(t, forMode: .common)
             p.performClick(nil); await pause(0.3)
-            if popup == 0 { print("     菜单：" + titles.joined(separator: " | ")) }
+            if popup == "focusEnd" { print("     菜单：" + titles.joined(separator: " | ")) }
             check("菜单里有 \(title)", titles.contains(title), "\(titles)")
         }
         var last = Chime.playing
-        await choose(0, "竖琴")
+        await choose("focusEnd", "竖琴")
         check("时间到换成竖琴，选了就响", Chime.choice(.focusEnd) == "harp" && Chime.choice(.restEnd) == "marimba" && Chime.playing !== last && Chime.playing?.isPlaying == true, Chime.choice(.focusEnd))
         last = Chime.playing
-        await choose(1, "鸟鸣")
+        await choose("restEnd", "鸟鸣")
         check("休息结束单独选鸟鸣", Chime.choice(.restEnd) == "birds" && Chime.choice(.focusEnd) == "harp" && Chime.playing !== last, Chime.choice(.restEnd))
         let mine = FileManager.default.temporaryDirectory.appendingPathComponent("我的铃声.wav")
         try! Tone.doorbell.wav(.focusEnd).write(to: mine)
@@ -321,7 +314,7 @@ enum SelfTest {
         check("放不了的文件会拒绝，原来选的不变", refused && Chime.fileName(.focusEnd) == "我的铃声.wav")
 
         print("快捷键：录制")
-        await press("SwiftUIAppKitButton", 2)
+        await tap("set.shortcut", w)
         check("点一下进入录制", d.hotKey.recording)
         shot(w, "22-recording")
         await queueKey(kVK_ANSI_K, "k", w)
@@ -340,20 +333,27 @@ enum SelfTest {
         check("能恢复默认 ⌥F", m.hotKeyLabel == "⌥F" && d.hotKey.problem == nil)
 
         check("默认是手动结束", !m.state.autoEnd)
-        await press("FocusRingNSButton", 1)
+        await tap("set.end.auto", w)
         check("选自动结束，马上生效", m.state.autoEnd)
 
-        await press("PlatformSwitch", 1)
+        await tap("set.agent.codex", w)
         let hooks = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CODEX_HOME"]!).appendingPathComponent("hooks.json")
         check("打开 Codex 接入，写进配置", (try? String(contentsOf: hooks, encoding: .utf8))?.contains("hook codex") == true)
         shot(w, "21-settings-changed")
-        await press("PlatformSwitch", 1)
+        await tap("set.agent.codex", w)
         check("关掉就移除", (try? String(contentsOf: hooks, encoding: .utf8))?.contains("hook codex") != true)
+        await tap("section.now", w)
+        check("点左边的分类，离开设置回到任务", m.section == .now && Probe.frame("newTask") != nil)
+        await tap("section.settings", w)
+        check("左下角也能进设置", m.section == .settings && Probe.frame("set.work.more") != nil && Probe.frame("newTask") == nil)
+        d.hotKey.startRecording()
         w.performClose(nil); await pause(0.2)
-        check("能关掉设置窗口", !w.isVisible)
-        d.openSettings(); await pause(0.2)
-        check("还能再打开", d.settingsWindow?.isVisible == true)
-        d.settingsWindow?.close()
+        check("录到一半关掉面板，快捷键恢复原样", !w.isVisible && !d.hotKey.recording && m.hotKeyLabel == "⌥F")
+        d.openTasks(); await pause(0.3)
+        check("再点任务面板，看到的是任务，不是设置", w.isVisible && m.section == .now && Probe.frame("newTask") != nil)
+        d.openSettings(); await pause(0.3)
+        check("面板开着时选设置，直接换过去", m.section == .settings && Probe.frame("set.work.more") != nil)
+        w.close()
 
         m.act { $0.setLengths(work: 0.05, rest: 0.1); $0.startClock(now: Date()) }
         let byItself = await wait(6) { m.state.phase == .resting }
@@ -435,25 +435,36 @@ enum SelfTest {
         await tap("pop.glance.metrics", d.clockPanel)
         check("点眼睛就算看过了", m.engine.unseen(m.state.items.first { $0.name == "metrics" }!) == 0)
         await tap("pop.focus.metrics", d.clockPanel); await pause(0.6) // 等移走的那行动画走完
-        check("点播放就换过去，刚才那个回到列表里", m.engine.main?.name == "metrics" && Probe.frame("pop.focus.kb-unanswered") != nil && Probe.frame("pop.focus.metrics") == nil)
+        check("点专注力图标就换过去，刚才那个回到列表里", m.engine.main?.name == "metrics" && Probe.frame("pop.focus.kb-unanswered") != nil && Probe.frame("pop.focus.metrics") == nil)
         await tap("pop.done.metrics", d.clockPanel)
         check("顶上的对勾完成正在专注的，计时不停", m.engine.main == nil && m.state.phase == .running && m.engine.doneToday(Date()).contains { $0.item.name == "metrics" })
 
         print("任务面板里是同一套图标")
         func row(_ names: [String]) -> [CGFloat] { names.compactMap { Probe.frame($0)?.midX } }
-        let small = row(["pop.done.flowboard", "pop.glance.flowboard", "pop.focus.flowboard"])
+        let small = row(["pop.focus.flowboard", "pop.glance.flowboard", "pop.done.flowboard"])
         d.hideClock(); d.openTasks(); await pause(0.5)
         await tap("section.now", w)
-        let big = row(["check.flowboard", "glance.flowboard", "play.flowboard"]), left = Probe.frame("newTask")?.minX ?? 0
-        check("完成在最左边，右边是眼睛、播放，两处一样", small.count == 3 && big.count == 3 && small == small.sorted() && big == big.sorted()
-            && small[0] < 30 && big[0] - left < 30 && small[2] - small[1] == big[2] - big[1], "\(small) \(big) \(left)")
+        let big = row(["play.flowboard", "glance.flowboard", "check.flowboard"]), left = Probe.frame("newTask")?.minX ?? 0
+        check("专注力图标在最左边，右边是眼睛、完成，两处一样", small.count == 3 && big.count == 3 && small == small.sorted() && big == big.sorted()
+            && small[0] < 40 && big[0] - left < 40 && small[2] - small[1] == big[2] - big[1], "\(small) \(big) \(left)")
+        let sizes = ["pop.focus.flowboard", "play.flowboard"].compactMap { Probe.frame($0)?.width }
+        check("专注力图标比旁边的操作大", sizes.allSatisfy { $0 > Probe.frame("check.flowboard")?.width ?? .infinity }, "\(sizes)")
         await tap("play.flowboard", w)
-        check("列表里点播放，换成专注它", m.engine.main?.name == "flowboard")
+        check("列表里点专注力图标，换成专注它", m.engine.main.map { $0.name == "flowboard" && m.ball($0) == .held } == true)
+        var part: UUID?
+        m.act { part = $0.addSub($0.main!.id, "拆出来的一步") }
+        await pause(0.4); await tap("subplay.拆出来的一步", w)
+        check("专注子任务时，任务和子任务的图标都是红的", m.engine.mainSub?.id == part && m.ball(m.engine.main!) == .held && m.ball(m.engine.main!, m.engine.mainSub) == .held)
+        await tap("play.flowboard", w)
+        check("再点任务的，改成专注整个任务，这一轮不断", m.state.phase == .running && m.engine.main?.name == "flowboard" && m.engine.mainSub == nil)
         await tap("head.check.flowboard", w); await pause(0.4)
         check("详情里点对勾，完成它", !m.state.items.contains { $0.name == "flowboard" } && m.engine.doneToday(Date()).contains { $0.item.name == "flowboard" })
         await tap("section.done", w); await tap("check.flowboard", w)
         check("已完成里点一下，放回进行中", m.state.items.contains { $0.name == "flowboard" })
         m.act { $0.play(kb.id); _ = $0.doNow("回消息") }; await pause(0.4)
+        check("插着别的时，红的是要回到的那个", m.ball(m.engine.main!) == .next)
+        var late = m.state; late.phase = .overtime
+        check("插着别的时到点，原来那个不会显示成下一轮", ![.next, .held].contains(AppModel.ball(in: Engine(state: late), m.engine.main!)))
         await tap("dock.later", w)
         check("插入的任务可以在底部放到稍后做", m.state.insertion == nil && m.engine.main?.id == kb.id && m.state.later.map(\.name) == ["回消息"], "\(m.state.later.map(\.name))")
         await tap("section.now", w)
@@ -492,7 +503,9 @@ enum SelfTest {
         w.setContentSize(NSSize(width: 940, height: 640)); await pause(0.6); await hovered("glance.metrics", "52-small")
         await hovered("dock.later", "53-insert")
         m.act { $0.returnToMain(); $0.forgetRemoved() }
-        for x in ["plan", "later", "done", "stray"] { await tap("section." + x, w); shot(w, "54-" + x) }
+        for x in ["plan", "later", "done", "stray", "settings"] { await tap("section." + x, w); shot(w, "54-" + x) }
+        await tap("section.settings", w); w.appearance = NSAppearance(named: .aqua); await pause(0.3); shot(w, "54-settings-light")
+        w.appearance = NSAppearance(named: .darkAqua); await tap("section.stray", w)
         if let n = Probe.names.first(where: { $0.hasPrefix("move.") }) { await hovered(n, "55-stray-hover") }
         w.appearance = nil; w.close(); await pause(0.2)
     }
@@ -520,7 +533,7 @@ enum SelfTest {
 
         print("子任务")
         await tap("play.metrics", w)
-        check("点播放，换成专注 metrics", m.engine.main?.name == "metrics" && bar().hasSuffix("  metrics"), bar())
+        check("点专注力图标，换成专注 metrics", m.engine.main?.name == "metrics" && bar().hasSuffix("  metrics"), bar())
         for name in ["整理发版清单", "补测试"] {
             await tap("newSub", w)
             type(name, w); await pause(0.1); key(kVK_Return, "\r", w); await pause(0.3)
@@ -678,11 +691,24 @@ enum SelfTest {
         await click(at: CGPoint(x: f[i].minX + 20, y: f[i].midY), w)
     }
 
-    /// 鼠标移到控件上，不动真的光标
+    /// 鼠标移到控件上，不动真的光标。直接告诉收鼠标的那几层，不靠系统转发，窗口在后台也有效。
+    /// 移开模拟不出来，前面停过的会一直亮着
     static func hover(_ name: String, _ w: NSWindow) {
         guard let f = Probe.frame(name) else { check("找到 \(name)", false, "\(Probe.names)"); return }
-        w.contentView!.mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: CGPoint(x: f.midX, y: f.midY), modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
+        let at = CGPoint(x: f.midX, y: f.midY), time = ProcessInfo.processInfo.systemUptime
+        let moved = NSEvent.mouseEvent(with: .mouseMoved, location: at, modifierFlags: [], timestamp: time, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+        func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+        for v in all(w.contentView!) {
+            for area in v.trackingAreas {
+                guard let owner = area.owner as? NSResponder else { continue }
+                let inside = (area.options.contains(.inVisibleRect) ? v.visibleRect : area.rect).contains(v.convert(at, from: nil))
+                if area.options.contains(.mouseEnteredAndExited), let e = NSEvent.enterExitEvent(with: inside ? .mouseEntered : .mouseExited, location: at, modifierFlags: [], timestamp: time,
+                    windowNumber: w.windowNumber, context: nil, eventNumber: 0, trackingNumber: unsafeBitCast(area, to: Int.self), userData: nil) {
+                    inside ? owner.mouseEntered(with: e) : owner.mouseExited(with: e)
+                }
+                if inside && area.options.contains(.mouseMoved) { owner.mouseMoved(with: moved) }
+            }
+        }
     }
 
     /// 按名字点控件的正中间

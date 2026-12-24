@@ -1,135 +1,133 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import JuggleCore
 import JuggleHooks
 import JuggleSound
 
-/// 独立的设置窗口。改了立刻生效，没有“保存”。
+/// 设置的中间一栏：和专注有关的。版式和任务列表一样，改了立刻生效，没有“保存”
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var hotKey: HotKey
 
     @AppStorage(Chime.key(.focusEnd)) private var focusTone = Chime.standard(.focusEnd).rawValue
     @AppStorage(Chime.key(.restEnd)) private var restTone = Chime.standard(.restEnd).rawValue
-    @SwiftUI.State private var soundError: String?
     @AppStorage(Chime.volumeKey) private var volume = Chime.defaultVolume
-    @SwiftUI.State private var agents = AgentTarget.all.filter(\.exists)
-    @SwiftUI.State private var installed = Set(AgentTarget.all.filter(\.isInstalled).map(\.id))
-    @SwiftUI.State private var agentError: String?
-    @SwiftUI.State private var copied = false
-    @SwiftUI.State private var terminal = Launcher.choice
-    private let terminals = Launcher.choices
-
-    static let howToTake = """
-    ## Juggle 任务
-
-    用户让你从 Juggle 里取任务时，执行：
-
-        J="$HOME/Library/Application Support/Juggle/bin/juggle"
-        "$J" tasks                     # 这个项目有哪些等着取的子任务
-        "$J" take 编号                  # 领取一个，按它输出的交代去做
-        "$J" suggest 编号 "子任务名"     # 发现还有该做的，提个建议，由用户决定
-
-    一次只领一个。做完就停下来等用户验收，不要自己接着领下一个。
-    """
+    @SwiftUI.State private var soundError: String?
 
     var body: some View {
-        Form {
-            Section {
-                minutes("专注", model.state.workMinutes, step: 5, max: 120) { v in model.act { $0.setLengths(work: v, rest: model.state.restMinutes) } }
-                minutes("休息", model.state.restMinutes, step: 1, max: 60) { v in model.act { $0.setLengths(work: model.state.workMinutes, rest: v) } }
-            } header: { Text("每轮时长") } footer: { note("正在计的这一轮不受影响") }
-
-            Section("时间到之后") {
-                Picker("时间到之后", selection: Binding(get: { model.state.autoEnd }, set: { on in model.act { $0.setAutoEnd(on, now: Date()) } })) {
-                    Text("继续计时，等我手动结束").tag(false)
-                    Text("自动结束，开始休息").tag(true)
-                }
-                .pickerStyle(.radioGroup).labelsHidden()
-            }
-
-            Section {
-                tone("时间到", .focusEnd, focusTone)
-                tone("休息结束", .restEnd, restTone)
-                LabeledContent("音量") {
-                    HStack(spacing: 8) {
-                        // 松手就响一声，边调边听
-                        Slider(value: $volume, in: 0...1) { editing in if !editing { Chime.play(.focusEnd, preview: true) } }.frame(width: 160)
-                        Text(volume < 0.005 ? "静音" : "\(Int((volume * 100).rounded()))%")
-                            .monospacedDigit().foregroundStyle(.secondary).frame(width: 40, alignment: .trailing)
+        let s = model.state
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("设置").font(.system(size: 21, weight: .semibold))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 0) {
+                        length("每轮专注", "work", s.workMinutes, step: 5, max: 120) { v in model.act { $0.setLengths(work: v, rest: s.restMinutes) } }
+                        length("每次休息", "rest", s.restMinutes, step: 1, max: 60) { v in model.act { $0.setLengths(work: s.workMinutes, rest: v) } }
                     }
+                    .padding(.vertical, 12)
+                    .background(Look.card, in: RoundedRectangle(cornerRadius: 9))
+                    note("正在计的这一轮不受影响")
                 }
-            } header: { Text("提示音") } footer: { note(soundError ?? "实际响度还受系统音量影响") }
-
-            Section {
-                LabeledContent("新建任务、完成并返回") {
-                    HStack(spacing: 8) {
+                group("时间到之后") {
+                    choice("继续计时，等我手动结束", "manual", on: !s.autoEnd) { $0.setAutoEnd(false, now: Date()) }
+                    choice("自动结束，开始休息", "auto", on: s.autoEnd) { $0.setAutoEnd(true, now: Date()) }
+                }
+                group("提示音") {
+                    tone("bell", "时间到", .focusEnd, focusTone)
+                    tone("cup.and.saucer", "休息结束", .restEnd, restTone)
+                    row("speaker.wave.2", "音量") {
+                        // 松手就响一声，边调边听
+                        Slider(value: $volume, in: 0...1) { editing in if !editing { Chime.play(.focusEnd, preview: true) } }.controlSize(.small).tint(Look.red).frame(maxWidth: 170)
+                        Text(volume < 0.005 ? "静音" : "\(Int((volume * 100).rounded()))%").monospacedDigit().foregroundStyle(Look.dim).frame(width: 38, alignment: .trailing)
+                    }
+                    note(soundError ?? "实际响度还受系统音量影响", alarm: soundError != nil)
+                }
+                group("快捷键") {
+                    row("keyboard", "新建任务、完成并返回") {
                         if hotKey.current != .standard && !hotKey.recording {
-                            Button("恢复 \(Shortcut.standard.label)") { hotKey.set(.standard) }.buttonStyle(.link)
+                            Button("恢复 \(Shortcut.standard.label)") { hotKey.set(.standard) }.buttonStyle(.plain).foregroundStyle(Look.dim)
                         }
                         Button { hotKey.recording ? hotKey.stopRecording() : hotKey.startRecording() } label: {
-                            Text(hotKey.recording ? "请按组合键…" : hotKey.current.label).frame(minWidth: 76)
+                            Text(hotKey.recording ? "请按组合键…" : hotKey.current.label).frame(minWidth: 44)
                         }
+                        .buttonStyle(PanelButton(primary: hotKey.recording)).probe("set.shortcut")
                     }
+                    note(hotKey.problem ?? (hotKey.recording ? "按下你想用的组合键，按 Esc 取消" : "点一下再按键，就能换成任意组合"), alarm: hotKey.problem != nil)
                 }
-            } header: { Text("快捷键") } footer: {
-                note(hotKey.problem ?? (hotKey.recording ? "按下你想用的组合键，按 Esc 取消" : "点一下再按键，就能换成任意组合"))
             }
-
-            if !agents.isEmpty {
-                Section {
-                    ForEach(agents) { t in
-                        Toggle(isOn: Binding(get: { installed.contains(t.id) }, set: { set(t, $0) })) {
-                            Text(t.title)
-                            if t.needsTrust && installed.contains(t.id) {
-                                Text("首次接入要在 \(t.title) 里输入 /hooks，信任 Juggle 的两条 hook")
-                            }
-                        }
-                    }
-                } header: { Text("接入 Agent") } footer: {
-                    note(agentError ?? "接入后，在 Agent 里说话会自动切换专注，它停下来会显示“等你处理”。关掉只移除 Juggle 加的 hook。")
-                }
-
-                Section {
-                    Picker("在哪里打开对话", selection: $terminal) {
-                        ForEach(terminals, id: \.id) { Text($0.title).tag($0.id) }
-                    }
-                    .onChange(of: terminal) { UserDefaults.standard.set(terminal, forKey: Launcher.choiceKey) }
-                } footer: { note("列出的是系统登记的终端。用别的终端，就选“只复制命令”，粘贴过去执行。") }
-
-                Section {
-                    LabeledContent("让 Agent 自己来取任务") {
-                        Button(copied ? "已复制" : "复制说明") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(Self.howToTake, forType: .string)
-                            copied = true
-                        }
-                    }
-                } footer: { note("贴到 CLAUDE.md 或 AGENTS.md。它只看得到你放着等它来取的子任务，做完一个就停下。") }
-            }
+            .padding(18)
         }
-        .formStyle(.grouped)
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
         .onDisappear { hotKey.stopRecording() }
     }
 
-    private func note(_ text: String) -> some View {
-        Text(text).font(.system(size: 11)).foregroundStyle(.secondary)
-            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+    // MARK: 版式
+
+    private func group(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 12)).foregroundStyle(Look.dim)
+            content()
+        }
+        .padding(.top, 4)
     }
 
-    private func tone(_ title: String, _ moment: Tone.Moment, _ chosen: String) -> some View {
-        LabeledContent(title) {
-            HStack(spacing: 8) {
-                Picker(title, selection: Binding(get: { chosen }, set: { pick($0, moment) })) {
-                    ForEach(Tone.allCases) { Text($0.title).tag($0.rawValue) }
-                    if let name = Chime.fileName(moment) { Divider(); Text(name).tag(Chime.fileChoice) }
-                    Divider()
-                    Text("选自己的音频…").tag("open")
-                }
-                .labelsHidden().fixedSize()
-                Button("试听") { Chime.play(moment, preview: true) }
+    private func row(_ icon: String, _ title: String, @ViewBuilder _ content: () -> some View) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).foregroundStyle(Look.dim).frame(width: 20)
+            Text(title).lineLimit(1).fixedSize()
+            Spacer(minLength: 8)
+            content()
+        }
+        .padding(.horizontal, 12).frame(height: 44)
+        .background(Look.card, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func note(_ text: String, alarm: Bool = false) -> some View {
+        Text(text).font(.system(size: 12)).foregroundStyle(alarm ? Look.wait : Look.dim).fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// 和任务页的“今天专注”同一个样子，两边加减
+    private func length(_ title: String, _ id: String, _ value: Double, step: Double, max: Double, _ set: @escaping (Double) -> Void) -> some View {
+        HStack(spacing: 4) {
+            IconButton(icon: "minus", hint: title + "减 \(Int(step)) 分钟") { set(Swift.max(step, (value / step).rounded(.up) * step - step)) }
+                .disabled(value <= step).probe("set.\(id).less")
+            VStack(spacing: 3) {
+                Text(value < 1 ? "\(Int(value * 60)) 秒" : "\(Int(value)) 分钟").font(.system(size: 17, weight: .semibold)).monospacedDigit().foregroundStyle(Look.red)
+                Text(title).font(.system(size: 12)).foregroundStyle(Look.dim)
             }
+            .frame(width: 86)
+            IconButton(icon: Icon.add, hint: title + "加 \(Int(step)) 分钟") { set(Swift.min(max, (value / step).rounded(.down) * step + step)) }
+                .disabled(value >= max).probe("set.\(id).more")
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// 二选一，选中的和列表里选中的任务一样变色
+    private func choice(_ title: String, _ id: String, on: Bool, _ change: @escaping (Engine) -> Void) -> some View {
+        Button { model.act(change) } label: {
+            HStack {
+                Text(title)
+                Spacer(minLength: 8)
+                if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Look.red) }
+            }
+            .padding(.horizontal, 14).frame(height: 44)
+            .background(on ? Look.cardOn : Look.card, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).probe("set.end." + id)
+    }
+
+    // MARK: 提示音
+
+    private func tone(_ icon: String, _ title: String, _ moment: Tone.Moment, _ chosen: String) -> some View {
+        row(icon, title) {
+            Picker(title, selection: Binding(get: { chosen }, set: { pick($0, moment) })) {
+                ForEach(Tone.allCases) { Text($0.title).tag($0.rawValue) }
+                if let name = Chime.fileName(moment) { Divider(); Text(name).tag(Chime.fileChoice) }
+                Divider()
+                Text("选自己的音频…").tag("open")
+            }
+            .labelsHidden().frame(width: 130).probe("set.tone.\(moment)") // 定宽，自己的音频名字再长也不撑开
+            Button("试听") { Chime.play(moment, preview: true) }.buttonStyle(PanelButton()).probe("set.try.\(moment)")
         }
     }
 
@@ -147,19 +145,101 @@ struct SettingsView: View {
         }
         Chime.play(moment, preview: true)
     }
+}
 
-    private func minutes(_ title: String, _ value: Double, step: Double, max: Double, _ set: @escaping (Double) -> Void) -> some View {
-        LabeledContent(title) {
-            HStack(spacing: 8) {
-                Text(value < 1 ? "\(Int(value * 60)) 秒" : "\(Int(value)) 分钟").monospacedDigit()
-                Stepper(title) {
-                    set(Swift.min(max, (value / step).rounded(.down) * step + step))
-                } onDecrement: {
-                    set(Swift.max(step, (value / step).rounded(.up) * step - step))
+// MARK: - 右边一栏：Agent
+
+/// 版式和任务详情一样
+struct AgentSettings: View {
+    // 要读配置、问系统，面板每秒都会重画，所以不能写成初始值，见 refresh
+    @SwiftUI.State private var agents: [AgentTarget] = []
+    @SwiftUI.State private var installed: Set<String> = []
+    @SwiftUI.State private var agentError: String?
+    @SwiftUI.State private var copied = false
+    @SwiftUI.State private var terminal = ""
+    @SwiftUI.State private var terminals: [(id: String, title: String)] = []
+
+    static let howToTake = """
+    ## Juggle 任务
+
+    用户让你从 Juggle 里取任务时，执行：
+
+        J="$HOME/Library/Application Support/Juggle/bin/juggle"
+        "$J" tasks                     # 这个项目有哪些等着取的子任务
+        "$J" take 编号                  # 领取一个，按它输出的交代去做
+        "$J" suggest 编号 "子任务名"     # 发现还有该做的，提个建议，由用户决定
+
+    一次只领一个。做完就停下来等用户验收，不要自己接着领下一个。
+    """
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("接入 Agent").font(.system(size: 17, weight: .semibold))
+                    note(agents.isEmpty ? "这台电脑上没找到 Claude Code 或 Codex。装好后回到这里就能接入。" : "接入后，在 Agent 里说话会自动切换专注，它停下来会显示“等你处理”。")
                 }
-                .labelsHidden()
+                if !agents.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(agents) { agent($0) }
+                        note(agentError ?? "关掉只移除 Juggle 加的 hook。", alarm: agentError != nil)
+                    }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("在哪里打开对话").fontWeight(.semibold)
+                            Spacer(minLength: 8)
+                            Picker("在哪里打开对话", selection: $terminal) { ForEach(terminals, id: \.id) { Text($0.title).tag($0.id) } }
+                                .labelsHidden().frame(maxWidth: 170, alignment: .trailing)
+                                .onChange(of: terminal) { if terminal != Launcher.choice { UserDefaults.standard.set(terminal, forKey: Launcher.choiceKey) } }
+                        }
+                        note("列出的是系统登记的终端。用别的终端，就选“只复制命令”，粘贴过去执行。")
+                    }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("让 Agent 自己来取任务").fontWeight(.semibold)
+                            Spacer(minLength: 8)
+                            Button(copied ? "已复制" : "复制说明") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(Self.howToTake, forType: .string)
+                                copied = true
+                            }
+                            .buttonStyle(PanelButton()).probe("set.copy")
+                        }
+                        note("贴到 CLAUDE.md 或 AGENTS.md。它只看得到你放着等它来取的子任务，做完一个就停下。")
+                    }
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(16)
         }
+        .onAppear(perform: refresh)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in refresh() } // 回到面板时，外面可能改过
+    }
+
+    private func refresh() {
+        agents = AgentTarget.all.filter(\.exists)
+        installed = Set(AgentTarget.all.filter(\.isInstalled).map(\.id))
+        terminals = Launcher.choices
+        terminal = Launcher.choice
+    }
+
+    private func agent(_ t: AgentTarget) -> some View {
+        let on = installed.contains(t.id)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(t.title)
+                Spacer(minLength: 8)
+                Toggle(t.title, isOn: Binding(get: { on }, set: { set(t, $0) })).toggleStyle(.switch).controlSize(.small).tint(Look.red).labelsHidden().probe("set.agent." + t.id)
+            }
+            if t.needsTrust && on { note("首次接入要在 \(t.title) 里输入 /hooks，信任 Juggle 的两条 hook") }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(Look.field, in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    private func note(_ text: String, alarm: Bool = false) -> some View {
+        Text(text).font(.system(size: 12)).foregroundStyle(alarm ? Look.wait : Look.dim).fixedSize(horizontal: false, vertical: true)
     }
 
     private func set(_ t: AgentTarget, _ on: Bool) {
