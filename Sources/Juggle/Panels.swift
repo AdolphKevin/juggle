@@ -27,6 +27,7 @@ final class FloatingPanel: NSPanel {
         isOpaque = false
         hasShadow = true
         hidesOnDeactivate = false
+        canHide = false // ⌘H 藏起来的是任务面板，点菜单栏照样能弹出来
         isReleasedWhenClosed = false
         animationBehavior = .none
         allowsToolTipsWhenApplicationIsInactive = true // 平时都是别的应用在前台

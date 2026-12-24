@@ -157,6 +157,7 @@ public struct State: Codable, Equatable {
     public var mainsThisClock: [UUID] = []
     public var start: Date?
     public var end: Date?
+    public var restStart: Date?
     public var restEnd: Date?
     /// 时间到后自动结束专注、开始休息；默认不自动，等人手动结束
     public var autoEnd = false
@@ -206,6 +207,7 @@ public struct State: Codable, Equatable {
         mainsThisClock = try get(.mainsThisClock, [])
         start = try c.decodeIfPresent(Date.self, forKey: .start)
         end = try c.decodeIfPresent(Date.self, forKey: .end)
+        restStart = try c.decodeIfPresent(Date.self, forKey: .restStart)
         restEnd = try c.decodeIfPresent(Date.self, forKey: .restEnd)
         autoEnd = try get(.autoEnd, false)
         nextChime = try c.decodeIfPresent(Date.self, forKey: .nextChime)
@@ -446,6 +448,7 @@ public final class Engine {
         state.mainsThisClock = [next]
         state.start = now
         state.end = now.addingTimeInterval(state.workMinutes * 60)
+        state.restStart = nil
         state.restEnd = nil
         state.nextChime = nil
         state.aliveAt = nil
@@ -480,11 +483,13 @@ public final class Engine {
         }
         state.nextChime = nil
         state.aliveAt = nil
+        state.restStart = from
         state.restEnd = from.addingTimeInterval(state.restMinutes * 60)
         state.phase = .resting
     }
 
     private func endRest() {
+        state.restStart = nil
         state.restEnd = nil
         state.phase = state.nextID == nil ? .between : .ready
     }
@@ -587,7 +592,7 @@ public final class Engine {
         guard let x = owner(session: session, dir: dir) else { return }
         bringIn(x) // 在它的对话里说话，就是在做它
         see(x)
-        attend(x, sub(of: session, in: x), at: at, live: live)
+        attend(x, sub(of: session, in: x), at: at, live: live && sinceRest(at))
     }
 
     /// 刚在一个没归属的地方说完话，紧接着把它归好：等于现在才知道你在做哪件事
@@ -596,8 +601,11 @@ public final class Engine {
         guard let id, let last, owner(of: last) == id, now.timeIntervalSince(last.saidAt ?? .distantPast) < 600 else { return }
         bringIn(id)
         see(id)
-        attend(id, sub(of: last.id, in: id), at: now, live: true)
+        attend(id, sub(of: last.id, in: id), at: now, live: sinceRest(last.saidAt ?? .distantPast))
     }
+
+    /// 休息前说的话，不能把休息打断；没在休息就都算
+    private func sinceRest(_ said: Date) -> Bool { state.phase != .resting || said >= state.restStart ?? .distantPast }
 
     /// Agent 给对话起了标题。名字来自这个对话的事，跟着更新
     public func setTitle(session: String, _ title: String) {
@@ -632,13 +640,13 @@ public final class Engine {
 
     private func attend(_ x: UUID, _ sub: UUID?, at: Date, live: Bool) {
         guard isClockOn else {
-            if live && state.phase != .resting {
-                // 没在计时就开口了：说明已经投入进去，直接开始一轮
+            if live {
+                // 没在计时就开口了，休息时也一样：说明已经投入进去，直接开始一轮
                 state.nextID = x
                 state.nextSubID = sub
                 startClock(now: at)
             } else if state.nextID == nil || state.nextIsAuto {
-                // 休息中不打断，只顺手选成下一轮，除非你自己选过
+                // 补录的、休息前说的，只顺手选成下一轮，除非你自己选过
                 state.nextID = x
                 state.nextSubID = sub
                 state.nextIsAuto = true

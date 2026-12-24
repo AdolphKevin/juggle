@@ -87,7 +87,27 @@ enum SelfTest {
         check("放着不动，时间也一秒一秒走", Set(seen).count == 4 && seen == seen.sorted(by: >), "\(seen)")
         shot(d.statusItem.button!.window!, "01-bar-later")
 
-        print("快捷键：插入任务")
+        print("是个应用，菜单栏是它的一部分")
+        guard let main = d.tasksWindow else { check("打开应用就看到任务面板", false); return }
+        check("打开应用就看到任务面板，常驻程序坞", main.isVisible && m.section == .now && NSApp.activationPolicy() == .regular)
+        check("应用菜单齐全", NSApp.mainMenu!.items.map { $0.submenu!.title } == ["Juggle", "文件", "编辑", "窗口"])
+        main.performClose(nil); await pause(0.3)
+        check("关掉窗口，应用还在，菜单栏照常计时", !main.isVisible && NSApp.activationPolicy() == .regular && barIs(16...16, "kb-unanswered"), bar())
+        _ = d.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+        for _ in 0..<20 where !main.isKeyWindow { await pause(0.1) } // 几段同时跑时，键盘会晚一点才到
+        check("点程序坞图标，窗口回来", main.isVisible && main.isKeyWindow)
+        d.showClock(auto: true); await pause(0.4)
+        await queueClick(at: CGPoint(x: 80, y: 120), main)
+        check("点任务面板，小窗收起", !d.clockPanel.isVisible)
+        await queueKey(kVK_ANSI_N, "n", main, .command)
+        check("⌘N 新建任务", d.capturePanel?.isVisible == true)
+        d.closeCapture(); await pause(0.2)
+        NSApp.hide(nil); await pause(0.6)
+        d.toggleClock(); await pause(0.5)
+        check("⌘H 隐藏后，点菜单栏照样弹出小窗，任务面板不跟着出来", NSApp.isHidden && onScreen(d.clockPanel).hasPrefix("在屏幕上") && !onScreen(main).hasPrefix("在屏幕上"), "\(NSApp.isHidden) \(onScreen(d.clockPanel)) / \(onScreen(main))")
+        d.toggleClock(); NSApp.unhideWithoutActivation(); await pause(0.4)
+
+        print("快捷键：插入任务，任务面板开着")
         NSApp.deactivate(); await pause(0.4)
         let front = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?" }
         let before = front(), activeBefore = NSApp.isActive
@@ -105,6 +125,7 @@ enum SelfTest {
         check("菜单栏写着插入任务和要回的当前专注", barIs(16...16, "整理设计给同事 ↩ kb-unanswered"), bar())
         check("留的话记在当前专注上", m.engine.main?.note == "倾向方案 A，还差确认数据量", m.engine.main?.note ?? "nil")
         shot(d.statusItem.button!.window!, "03-bar-insert")
+        main.close()
 
         print("插入任务期间：菜单栏小窗")
         d.toggleClock(); await pause(0.35)
@@ -398,6 +419,14 @@ enum SelfTest {
         await pause(0.4)
         await tap("section.stray", w)
         shot(w, "14-panel-stray")
+        /// 中间一栏右边离窗口还有多远
+        func gap() -> CGFloat { w.contentView!.bounds.width - (Probe.frame("middle")?.maxX ?? 0) }
+        check("未归类对话没有详情，中间铺满，不留空栏", abs(gap()) < 1, "\(gap())")
+        await tap("section.now", w)
+        check("有任务时右边是详情", abs(gap() - 348) < 1, "\(gap())")
+        await tap("section.later", w)
+        check("空的分类也铺满，说明为什么空", abs(gap()) < 1 && Probe.frame("empty") != nil && Probe.frame("newTask") != nil, "\(gap())")
+        await tap("section.stray", w)
         await tap("promote.postcard", w)
         check("点“加入进行中”，马上开始专注它，暂用目录名", m.state.phase == .running && bar().hasSuffix("  postcard"), bar())
         await knock("Stop", "t1", "/w/postcard", "好了", log: log.path)
@@ -520,6 +549,16 @@ enum SelfTest {
         await tap("ignore.scratch", w)
         check("未归类对话可以忽略", listed && !m.engine.unclaimed(Date()).contains { $0.dir == "/w/scratch" })
         w.close()
+
+        // 放在最后：不碰窗口，也不推迟前面的步骤，免得和同时跑的几段撞上
+        print("休息时，去 Agent 里说话")
+        m.act { $0.endEarly(now: Date()); $0.rest(now: Date()) }
+        let until = m.state.restEnd
+        await knock("Stop", "k1", "/w/kb-unanswered", "好了")
+        check("它停下来，休息照常", m.state.phase == .resting && until != nil && m.state.restEnd == until && ["休息 05:00", "休息 04:59", "休息 04:58"].contains(bar()), bar())
+        await knock("UserPromptSubmit", "r1", "/w/flowboard-web")
+        check("说一句话就结束休息，马上专注那个任务，小窗不弹", started("flowboard") && !d.clockPanel.isVisible, bar())
+        shot(d.statusItem.button!.window!, "26-bar-from-rest")
     }
 
     /// 任务面板在各种情况下的样子
@@ -544,7 +583,9 @@ enum SelfTest {
         w.setContentSize(NSSize(width: 940, height: 668)); await pause(0.6); await hovered("glance.metrics", "52-small")
         await hovered("dock.later", "53-insert")
         m.act { $0.returnToMain(); $0.forgetRemoved() }
-        for x in ["plan", "later", "done", "stray", "settings"] { await tap("section." + x, w); shot(w, "54-" + x) }
+        for x in ["wait", "plan", "later", "done", "stray", "settings"] { await tap("section." + x, w); shot(w, "54-" + x) }
+        w.setContentSize(NSSize(width: 1120, height: 853)); w.appearance = NSAppearance(named: .aqua)
+        for x in ["wait", "plan", "stray"] { await tap("section." + x, w); shot(w, "54-" + x + "-light") }
         await tap("section.settings", w); w.appearance = NSAppearance(named: .aqua); await pause(0.3); shot(w, "54-settings-light")
         w.appearance = NSAppearance(named: .darkAqua); await tap("section.stray", w)
         if let n = Probe.names.first(where: { $0.hasPrefix("move.") }) { await hovered(n, "55-stray-hover") }
@@ -719,6 +760,15 @@ enum SelfTest {
         NSApp.postEvent(ev(.leftMouseUp), atStart: false)
         NSApp.sendEvent(ev(.leftMouseDown))
         await pause(0.45)
+    }
+
+    /// 从事件队列走，会经过监听
+    static func queueClick(at q: CGPoint, _ w: NSWindow) async {
+        for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            NSApp.postEvent(NSEvent.mouseEvent(with: t, location: q, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
+        }
+        await pause(0.4)
     }
 
     static func fields(_ w: NSWindow) -> [CGRect] {

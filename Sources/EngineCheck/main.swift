@@ -247,9 +247,7 @@ scene("Agent：没在计时就开口") {
     check("补录的旧消息不会开始计时，只选成下一轮", e.state.phase == .between && e.next?.id == flow)
     e.agentSaid(session: "k", agent: "c", dir: "/w/kb", at: at(1))
     check("说一句话就自动开始专注它", e.state.phase == .running && e.main?.id == kb && e.state.end == at(26))
-    _ = tick(e, 26); e.rest(now: at(27)); e.agentSaid(session: "f", agent: "c", dir: "/w/f", at: at(28))
-    check("休息中说话，不打断休息，选成下一轮", e.state.phase == .resting && e.next?.id == flow)
-    _ = tick(e, 32); e.agentSaid(session: "k", agent: "c", dir: "/w/kb", at: at(33))
+    _ = tick(e, 26); e.rest(now: at(27)); _ = tick(e, 32); e.agentSaid(session: "k", agent: "c", dir: "/w/kb", at: at(33))
     check("休息完再说话，自动开始", e.state.phase == .running && e.main?.id == kb)
     e.endEarly(now: at(34)); e.agentSaid(session: "n", agent: "c", dir: "/w/new", at: at(35))
     check("没归属的地方说话，不替你新建任务，也不计时", e.state.phase == .between && e.state.items.count == 3)
@@ -261,6 +259,39 @@ scene("Agent：没在计时就开口") {
     h.agentSaid(session: "o", agent: "c", dir: "/w/old", at: at(0)); h.agentSaid(session: "k", agent: "c", dir: "/w/kb", at: at(2))
     h.claim(dir: "/w/old", to: m2); h.attendRecent(m2, now: at(3))
     check("之后又去了别处，再归好也不会把当前专注抢走", h.main?.id == k2 && h.item(f2) != nil)
+}
+
+scene("Agent：休息时开口") {
+    /// 专注 kb 走满 25 分钟，第 27 分钟开始休息，到 32 为止
+    func resting() -> (Engine, flow: UUID, kb: UUID, metrics: UUID) {
+        let (e, flow, kb, metrics) = fresh()
+        e.claim(dir: "/w/f", to: flow); e.claim(dir: "/w/kb", to: kb)
+        e.chooseMain(kb); e.startClock(now: t0); _ = tick(e, 25); e.rest(now: at(27))
+        return (e, flow, kb, metrics)
+    }
+    func said(_ e: Engine, _ d: String, _ m: Double, live: Bool = true) { e.agentSaid(session: d, agent: "c", dir: d, at: at(m), live: live) }
+    let (e, flow, kb, _) = resting()
+    e.agentStopped(session: "/w/f", agent: "c", dir: "/w/f", text: "好了", at: at(27.5)); e.agentResumed(session: "/w/kb", agent: "c", dir: "/w/kb", at: at(27.6))
+    check("它停下、自己接着跑，都不打断休息", e.state.phase == .resting && e.state.restEnd == at(32) && e.main?.id == kb)
+    said(e, "/w/f", 28)
+    check("说一句话就不再休息，马上专注那个任务，从头计一轮", e.state.phase == .running && e.main?.id == flow && e.state.end == at(53) && e.state.restEnd == nil && e.next == nil)
+    check("休息的那一分钟不算专注", e.focusToday(at(29)) == 28 * 60)
+    check("原定休息结束的时刻，不再响铃", pass(e, 29, 52.5).isEmpty)
+    let (a, _, akb, _) = resting(); said(a, "/w/kb", 28)
+    check("接着跟刚才那个说，也重新开始一轮", a.state.phase == .running && a.main?.id == akb && a.state.start == at(28))
+    let (b, bflow, _, bm) = resting(); b.chooseMain(bm); said(b, "/w/f", 28)
+    check("休息时已经选好别的，也以说话的那个为准", b.state.phase == .running && b.main?.id == bflow)
+    let (c, cflow, _, _) = resting(); said(c, "/w/f", 26.9)
+    check("休息前说的，晚一点才收到，不打断休息，只选成下一轮", c.state.phase == .resting && c.next?.id == cflow)
+    let (d, dflow, _, _) = resting(); said(d, "/w/f", 28, live: false)
+    check("补录的旧消息，不打断休息，只选成下一轮", d.state.phase == .resting && d.next?.id == dflow)
+    let (g, _, _, gm) = resting(); said(g, "/w/new", 28)
+    check("没归属的地方说话，不打断休息", g.state.phase == .resting && g.state.items.count == 3)
+    g.claim(dir: "/w/new", to: gm); g.attendRecent(gm, now: at(29))
+    check("一归好，就开始专注它", g.state.phase == .running && g.main?.id == gm)
+    let (h, _, hkb, hm) = fresh(); h.chooseMain(hkb); h.startClock(now: t0); _ = tick(h, 25)
+    said(h, "/w/new", 26); h.rest(now: at(27)); h.claim(dir: "/w/new", to: hm); h.attendRecent(hm, now: at(28))
+    check("休息时整理休息前聊的对话，不打断休息", h.state.phase == .resting && h.next?.id == hm)
 }
 
 scene("任务名") {

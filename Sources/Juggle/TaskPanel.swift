@@ -38,8 +38,8 @@ struct TaskPanelView: View {
                 if section == .settings { SettingsView(model: model, hotKey: hotKey) } else { list }
                 dock.padding(.horizontal, 18).padding(.bottom, 16).padding(.top, 8) // 改设置时也看得到专注在哪
             }
-            .frame(minWidth: 340, maxWidth: .infinity)
-            detail.frame(width: 348)
+            .frame(minWidth: 340, maxWidth: .infinity).probe("middle")
+            detail // 没有详情时不占地方，中间铺满
         }
         .font(.system(size: 13))
         .background(Look.page)
@@ -117,7 +117,7 @@ struct TaskPanelView: View {
                     if section == .stray {
                         let strays = e.unclaimed(model.now)
                         ForEach(strays) { StrayRow(model: model, stray: $0) }
-                        if strays.isEmpty { empty("今天的对话都归好了") }
+                        if strays.isEmpty { empty("今天的对话都归好了", "在新地方跟 Agent 说话，会先列在这里") }
                     } else if section == .done {
                         let days = e.doneByDay(model.now)
                         ForEach(days) { day in
@@ -128,13 +128,20 @@ struct TaskPanelView: View {
                                 TaskCard(model: model, item: d.item, done: true, doneAt: d.at, on: d.id == shown?.id) { picked = d.id }
                             }
                         }
-                        if days.isEmpty { empty("最近 7 天还没有完成的任务") }
+                        if days.isEmpty { empty("最近 7 天还没有完成的任务", "完成的任务按日期列在这里") }
                     } else {
                         let all = items(section)
                         ForEach(all) { it in
                             TaskCard(model: model, item: it, done: false, on: it.id == shown?.id) { picked = it.id }
                         }
-                        if all.isEmpty { empty("这里还没有任务") }
+                        if all.isEmpty {
+                            switch section {
+                            case .wait: empty("没有任务在等你", "Agent 停下来等你处理时，会出现在这里")
+                            case .plan: empty("还没有已安排的任务", "定在今天之后的放在这里，到了那天自己回到进行中")
+                            case .later: empty("没有稍后做的任务", "不急的先记在这里")
+                            default: empty("手上还没有任务", "在上面写一个，回车就加进来")
+                            }
+                        }
                     }
                 }
             }
@@ -142,8 +149,15 @@ struct TaskPanelView: View {
         }
     }
 
-    private func empty(_ text: String) -> some View {
-        Text(text).foregroundStyle(Look.dim).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+    /// 这一类是空的：说清楚为什么空，什么会出现在这里
+    private func empty(_ text: String, _ hint: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: section.icon.name).font(.system(size: 24)).foregroundStyle(section.icon.color)
+                .frame(width: 60, height: 60).background(section.icon.color.opacity(0.10), in: Circle()).padding(.bottom, 8)
+            Text(text).font(.system(size: 15, weight: .medium))
+            Text(hint).font(.system(size: 12)).foregroundStyle(Look.dim)
+        }
+        .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 88).padding(.bottom, 24).probe("empty")
     }
 
     private func add() {
@@ -245,13 +259,11 @@ struct TaskPanelView: View {
             column(AgentSettings())
         } else if section != .stray, let it = shown {
             column(TaskDetail(model: model, item: it, done: e.task(it.id) == nil, stay: { picked = it.id }).id(it.id))
-        } else {
-            Color.clear
         }
     }
 
     private func column(_ content: some View) -> some View {
-        content.card(radius: 16).padding(.vertical, 14).padding(.trailing, 14)
+        content.card(radius: 16).padding(.vertical, 14).padding(.trailing, 14).frame(width: 348)
     }
 }
 

@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private(set) var hotKey: HotKey!
     private var bag = Set<AnyCancellable>()
     private var clickMonitor: Any?
+    private var ownClickMonitor: Any?
     private var foldTimer: Timer?
     private var toastTimer: Timer?
 
@@ -23,8 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var ringStep = -1
 
     func applicationDidFinishLaunching(_ note: Notification) {
-        NSApp.setActivationPolicy(.accessory)
-        installEditMenu()
+        NSApp.setActivationPolicy(.regular) // 是个应用：常驻程序坞；关了窗口，菜单栏照常计时
+        installMenu()
         Theme.choice.apply()
         try? Tool.place(from: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/juggle"))
 
@@ -79,12 +80,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             self?.closeCapture()
         }
         #endif
-        // 刚启动时菜单栏图标还没就位，稍等再弹
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            guard let self, self.model.state.phase != .running else { return }
-            self.showClock(auto: true) // 启动时不抢键盘
+        // 上面那个收不到点在自己窗口上的
+        ownClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
+            if let self, let w = self.tasksWindow, e.window === w { self.hideClock(); self.closeCapture() }
+            return e
         }
+        #if SELFTEST
+        if Self.staysBack { return }
+        #endif
+        showPanel(activate: false) // 平常打开时系统会把它带到前面；在后台打开的就留在后面
     }
+
+    #if SELFTEST
+    /// 这几段不抢正在用电脑的人的键盘
+    private static let staysBack = ["agents", "look", "looks", "timeup"].contains(ProcessInfo.processInfo.environment["JG_PART"])
+    #endif
 
     // MARK: 菜单栏
 
@@ -175,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
     }
 
-    func openCapture() {
+    @objc func openCapture() {
         closeReturn()
         closeCapture()
         let panel = FloatingPanel(CaptureView(model: model, close: { [weak self] in self?.closeCapture() }))
@@ -234,8 +244,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func menuDidClose(_ menu: NSMenu) { statusItem.menu = nil }
 
-    private func item(_ title: String, _ action: Selector) -> NSMenuItem {
-        let i = NSMenuItem(title: title, action: action, keyEquivalent: "")
+    private func item(_ title: String, _ action: Selector, _ key: String = "") -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
         i.target = self
         return i
     }
@@ -253,7 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         showPanel()
     }
 
-    private func showPanel() {
+    private func showPanel(activate: Bool = true) {
         hideClock()
         if tasksWindow == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 748),
@@ -269,45 +279,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             w.setFrameAutosaveName("tasks")
             tasksWindow = w
         }
-        #if SELFTEST // 这几段不抢正在用电脑的人的键盘
-        if ["agents", "looks", "timeup"].contains(ProcessInfo.processInfo.environment["JG_PART"]) { tasksWindow?.orderFrontRegardless(); return }
+        #if SELFTEST
+        if Self.staysBack { tasksWindow?.orderFrontRegardless(); return }
         #endif
-        NSApp.setActivationPolicy(.regular) // 开着面板时能用 ⌘Tab 切回来，关了就只留菜单栏
-        NSApp.activate(ignoringOtherApps: true)
+        if activate { NSApp.activate(ignoringOtherApps: true) }
         tasksWindow?.makeKeyAndOrderFront(nil)
     }
 
     func windowWillClose(_ note: Notification) {
         guard note.object as? NSWindow === tasksWindow else { return }
         hotKey.stopRecording()
-        NSApp.setActivationPolicy(.accessory)
     }
 
-    /// 面板开着时点程序坞图标
+    /// 点程序坞图标，或者再打开一次应用
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { showPanel(); return false }
 
     @objc private func quit() { NSApp.terminate(nil) }
 
+    // MARK: 主菜单
+
     /// 没有主菜单时，⌘C/⌘V/⌘A/⌘Z/⌘W 不起作用
-    private func installEditMenu() {
-        let edit = NSMenu(title: "编辑")
-        edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    private func installMenu() {
+        func std(_ title: String, _ action: Selector, _ key: String = "", _ mask: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            i.keyEquivalentModifierMask = mask
+            return i
+        }
+        func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+            let holder = NSMenuItem()
+            holder.submenu = NSMenu(title: title)
+            items.forEach(holder.submenu!.addItem)
+            return holder
+        }
+        let window = menu("窗口", [
+            std("最小化", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            std("缩放", #selector(NSWindow.performZoom(_:))),
+            .separator(),
+            item("任务面板", #selector(openTasks), "0"),
+        ])
         let main = NSMenu()
-        let app = NSMenuItem()
-        app.submenu = NSMenu()
-        app.submenu!.addItem(item("设置…", #selector(openSettings)))
-        app.submenu!.items[0].keyEquivalent = ","
-        app.submenu!.addItem(item("退出 Juggle", #selector(quit)))
-        app.submenu!.items[1].keyEquivalent = "q"
-        main.addItem(app)
-        let holder = NSMenuItem()
-        holder.submenu = edit
-        main.addItem(holder)
+        [
+            menu("Juggle", [
+                std("关于 Juggle", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+                .separator(),
+                item("设置…", #selector(openSettings), ","),
+                .separator(),
+                std("隐藏 Juggle", #selector(NSApplication.hide(_:)), "h"),
+                std("隐藏其他", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+                std("全部显示", #selector(NSApplication.unhideAllApplications(_:))),
+                .separator(),
+                item("退出 Juggle", #selector(quit), "q"),
+            ]),
+            menu("文件", [
+                item("新建任务", #selector(openCapture), "n"),
+                std("关闭窗口", #selector(NSWindow.performClose(_:)), "w"),
+            ]),
+            menu("编辑", [
+                std("撤销", Selector(("undo:")), "z"),
+                std("重做", Selector(("redo:")), "z", [.command, .shift]),
+                .separator(),
+                std("剪切", #selector(NSText.cut(_:)), "x"),
+                std("拷贝", #selector(NSText.copy(_:)), "c"),
+                std("粘贴", #selector(NSText.paste(_:)), "v"),
+                std("全选", #selector(NSText.selectAll(_:)), "a"),
+            ]),
+            window,
+        ].forEach(main.addItem)
         NSApp.mainMenu = main
+        NSApp.windowsMenu = window.submenu
     }
 }
