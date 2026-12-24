@@ -197,15 +197,17 @@ struct ClockPanelView: View {
     // MARK: 今天
 
     private var today: some View {
-        let done = engine.doneToday(model.now)
+        let days = engine.doneByDay(model.now)
+        let count = engine.doneToday(model.now).count
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("今天专注 \(model.focusToday)").monospacedDigit()
                 Spacer(minLength: 8)
-                if !done.isEmpty {
+                if !days.isEmpty {
                     Button { withAnimation(.snappy) { showDone.toggle() } } label: {
                         HStack(spacing: 4) {
-                            Text("已完成 \(done.count) 个")
+                            // 这一行说的是今天；今天还没有完成的，就只留个入口看前几天
+                            Text(count > 0 ? "已完成 \(count) 个" : "已完成")
                             Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                                 .rotationEffect(.degrees(showDone ? 90 : 0))
                         }
@@ -215,19 +217,38 @@ struct ClockPanelView: View {
                 }
             }
             .font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 16).frame(height: 28)
-            if showDone {
-                ForEach(done) { d in
-                    HStack(spacing: 8) {
-                        Text(d.item.name).font(.system(size: 13)).lineLimit(1)
-                        Spacer(minLength: 8)
-                        Text(d.at, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-                            .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
-                        Button("放回进行中") { withAnimation(.snappy) { model.act { $0.reopen(d.id) } } }.buttonStyle(ChipStyle())
-                    }
-                    .padding(.horizontal, 16).frame(height: 32)
+            if showDone && !days.isEmpty { doneList(days) }
+        }
+    }
+
+    private static let doneRow: CGFloat = 32, doneTitle: CGFloat = 26, doneMax: CGFloat = 260
+
+    /// 按完成日期分组。小窗高度跟着内容走，所以高度要算好，太长就在里面滚动
+    private func doneList(_ days: [DoneDay]) -> some View {
+        let height = days.reduce(0) { $0 + Self.doneTitle + Self.doneRow * CGFloat($1.items.count) }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(days) { day in
+                    Text(day.title).font(.system(size: 11)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 16).padding(.bottom, 4)
+                        .frame(height: Self.doneTitle, alignment: .bottom)
+                    ForEach(day.items) { doneRow($0) }
                 }
             }
         }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(height, Self.doneMax))
+    }
+
+    private func doneRow(_ d: Done) -> some View {
+        HStack(spacing: 8) {
+            Text(d.item.name).font(.system(size: 13)).lineLimit(1)
+            Spacer(minLength: 8)
+            Text(d.at, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+                .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+            Button("放回进行中") { withAnimation(.snappy) { model.act { $0.reopen(d.id) } } }.buttonStyle(ChipStyle())
+        }
+        .padding(.horizontal, 16).frame(height: Self.doneRow)
     }
 
     // MARK: 稍后做

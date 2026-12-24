@@ -360,6 +360,22 @@ enum SelfTest {
         shot(d.clockPanel, "17-done-list")
         await clickReopen(d.clockPanel)
         check("从今天已完成里放回进行中", m.engine.item(id) != nil && m.engine.doneToday(Date()).isEmpty)
+
+        print("已完成按日期分组")
+        func finish(_ name: String, daysAgo: Int) {
+            m.act { $0.removeItem($0.addItem(name)!, at: Calendar.current.date(byAdding: .day, value: -daysAgo, to: Date())!) }
+        }
+        let closed = d.clockPanel.frame.height
+        finish("回邮件", daysAgo: 3); finish("整理设计", daysAgo: 1)
+        m.act { $0.forgetRemoved() }; await pause(0.4)
+        shot(d.clockPanel, "18-done-days-before")
+        check("今天没有完成的，也能看到前几天的", d.clockPanel.frame.height == closed + 2 * (26 + 32), "\(closed) → \(d.clockPanel.frame.height)")
+        await clickReopen(d.clockPanel)
+        check("最下面是最早那天的，能放回进行中", m.state.items.contains { $0.name == "回邮件" } && m.engine.doneByDay(Date()).map(\.title) == ["昨天"])
+        for (i, n) in ["写周报", "对齐口径", "发版", "改文案", "看数据", "修登录"].enumerated() { finish(n, daysAgo: i / 2) }
+        m.act { $0.forgetRemoved() }; await pause(0.4)
+        shot(d.clockPanel, "19-done-days")
+        m.act { e in for n in ["回邮件"] { if let i = e.state.items.first(where: { $0.name == n }) { e.removeItem(i.id) } }; e.forgetRemoved() }
         m.act { $0.endEarly(now: Date()) }
         d.hideClock()
 
