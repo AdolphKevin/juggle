@@ -75,14 +75,27 @@ public struct Launch: Codable {
 
     private func prepare() throws -> (String, [String]) {
         guard Self.go(dir) else { throw Problem(message: "找不到目录 \(dir)") }
-        guard let path = Self.find(agent) else { throw Problem(message: "找不到 \(agent) 命令，请先确认在终端里能直接运行它。") }
-        if let hand { setenv("JUGGLE_HAND", hand, 1) }
-        if let resume { return (path, agent == "codex" ? [agent, "resume", resume] : [agent, "--resume", resume]) }
-        var args = [agent]
-        if let worktree {
-            if agent == "claude" { args += ["--worktree", worktree] } else { try enter(worktree) }
+        let who = Connection.of(agent)
+        guard var args = resume == nil ? who.start ?? [agent, "--", "{prompt}"] : who.resume, let name = args.first else {
+            throw Problem(message: "\(who.title) 没有登记怎么接着原来的对话。")
         }
-        return (path, args + ["--", prompt ?? ""])
+        guard let path = Self.find(name) else { throw Problem(message: "找不到 \(name) 命令，请先确认在终端里能直接运行它。") }
+        if let hand { setenv("JUGGLE_HAND", hand, 1) }
+        if let resume { return (path, Self.fill(args, "{session}", resume)) }
+        args = Self.fill(args, "{prompt}", prompt ?? "")
+        if let worktree {
+            if let tree = who.tree { args.insert(contentsOf: Self.fill(tree, "{name}", worktree), at: 1) } else { try enter(worktree) }
+        }
+        return (path, args)
+    }
+
+    /// 一个个参数地换，不经过 shell，多行和引号都原样送到
+    private static func fill(_ args: [String], _ slot: String, _ text: String) -> [String] { args.map { $0.replacingOccurrences(of: slot, with: text) } }
+
+    /// 粘贴到终端里接着原来的对话。没登记过怎么接就没有
+    public static func resume(_ agent: String, session: String) -> String? {
+        func quote(_ s: String) -> String { s.range(of: "^[A-Za-z0-9_./=:-]+$", options: .regularExpression) != nil ? s : "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        return Connection.of(agent).resume.map { fill($0, "{session}", session).map(quote).joined(separator: " ") }
     }
 
     /// 和 shell 的 cd 一样连 PWD 一起换，经过软链接的目录才会保持你选的那个路径
@@ -103,6 +116,7 @@ public struct Launch: Codable {
     }
 
     private static func find(_ name: String) -> String? {
+        if name.contains("/") { return FileManager.default.isExecutableFile(atPath: name) ? name : nil }
         func look(_ path: String) -> String? {
             path.split(separator: ":").map { $0 + "/" + name }.first { FileManager.default.isExecutableFile(atPath: $0) }
         }

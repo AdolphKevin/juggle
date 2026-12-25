@@ -87,15 +87,20 @@ if sys.argv[2] in ("report", "reportnew"):  # 上上周到今天的专注记录�
     "start": begin, "end": now + 1020, "countingFrom": begin, "aliveAt": now, "mainsThisClock": [items["官网改版"]["id"]], "focuses": focuses, "laps": laps,
     "focusLog": {(today - datetime.timedelta(days=40)).strftime("%Y-%m-%d"): 9000} if sys.argv[2] == "report" else {}, "workMinutes": 25, "restMinutes": 5}, open(sys.argv[1], "w"))
 P
-mkdir -p $DATA/claude $DATA/codex $DATA/bin $DATA/zsh # 接入开关只碰这里，不碰真的配置
+mkdir -p $DATA/claude $DATA/codex $DATA/bin $DATA/zsh # 只看这里有没有接过，不看真的配置
 # 冒充 claude：记下参数，再像真的那样报到。PATH 里只有它，找不到真的 claude
 cat > $DATA/bin/claude <<'P'
 #!/bin/sh
 { pwd; printf '%s\n' "$@"; } > "$JUGGLE_HOME/claude-args"
 echo '{"hook_event_name":"UserPromptSubmit","session_id":"h1","cwd":"'"$PWD"'","prompt":"x"}' | "$JG_TOOL" hook claude
 P
-chmod +x $DATA/bin/claude; echo "PATH=$DATA/bin:/usr/bin:/bin" > $DATA/zsh/.zshrc
-PATH="$DATA/bin:/usr/bin:/bin:/usr/sbin:/sbin" ZDOTDIR=$DATA/zsh CLAUDE_CONFIG_DIR=$DATA/claude CODEX_HOME=$DATA/codex JG_PART=$1 JG_TOOL="$PWD/.build-selftest/debug/juggle-cli" JUGGLE_HOME="$DATA" JG_SHOTS="$SHOTS" .build-selftest/debug/Juggle &
+# 自检可能是某个 Agent 跑的。让命令脱离它的进程树再执行，不然会被当成是它派来的
+cat > $DATA/tool <<P
+#!/bin/sh
+(while kill -0 \$\$ 2>/dev/null; do sleep 0.01; done; exec /usr/bin/env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID "$PWD/.build-selftest/debug/juggle-cli" "\$@") <&0 &
+P
+chmod +x $DATA/tool $DATA/bin/claude; echo "PATH=$DATA/bin:/usr/bin:/bin" > $DATA/zsh/.zshrc
+PATH="$DATA/bin:/usr/bin:/bin:/usr/sbin:/sbin" ZDOTDIR=$DATA/zsh CLAUDE_CONFIG_DIR=$DATA/claude CODEX_HOME=$DATA/codex JG_PART=$1 JG_TOOL="$DATA/tool" JUGGLE_HOME="$DATA" JG_SHOTS="$SHOTS" .build-selftest/debug/Juggle &
 PID=$!
 ( sleep 60 >&- 2>&-; echo '超时，卡在：'; sample $PID 1 -mayDie 2>/dev/null | grep -E '^ +[+!:| ]*[0-9]+ ' | head -25 | cut -c1-170; kill $PID 2>/dev/null ) & GUARD=$!
 CODE=0; wait $PID || CODE=$?

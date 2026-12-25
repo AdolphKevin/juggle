@@ -8,8 +8,15 @@ enum Launcher {
     struct Problem: Error { let message: String }
     enum Outcome { case opened, copied }
 
-    static let agents: [(id: String, title: String)] = [("claude", "Claude Code"), ("codex", "Codex")]
-    static func title(_ id: String) -> String { agents.first { $0.id == id }?.title ?? id }
+    /// 能从这里打开对话的
+    static var agents: [Connection] { Connection.all().filter { $0.isOn && $0.start != nil } }
+
+    /// 界面每秒都会重画，隔几秒才读一次。只在主线程用
+    private static var titles: (at: Date, names: [String: String]) = (.distantPast, [:])
+    static func title(_ id: String) -> String {
+        if Date().timeIntervalSince(titles.at) > 5 { titles = (Date(), Dictionary(Connection.all().map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })) }
+        return titles.names[id] ?? Connection.of(id).title
+    }
 
     static func isRepo(_ dir: String) -> Bool { FileManager.default.fileExists(atPath: dir + "/.git") }
 
@@ -52,23 +59,15 @@ enum Launcher {
         if !t.block.isEmpty, let rex {
             if let at = inspect(rex, t.block) { show(rex, at.session, at.window, t.block); return .opened }
             // 那个终端已经关了，接着原来的对话另开一个
-            if resume(t) != nil {
+            if Connection.of(t.agent).resume != nil {
                 return try start(Launch(agent: t.agent, dir: t.dir, resume: t.id), id: UUID().uuidString.lowercased(), name: t.title.shortName)
             }
         }
         // 不知道它开在哪，可能还开着；再开一个会两边同时写，所以只给命令
-        guard let command = resume(t) else { throw Problem(message: "不知道这个对话开在哪里，请到 \(title(t.agent)) 里找它。") }
+        guard let command = Launch.resume(t.agent, session: t.id) else { throw Problem(message: "不知道这个对话开在哪里，请到 \(Connection.of(t.agent).title) 里找它。") }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("cd \(quote(t.dir)) && \(command)", forType: .string)
         return .copied
-    }
-
-    private static func resume(_ t: Talk) -> String? {
-        switch t.agent {
-        case "claude": return "claude --resume \(quote(t.id))"
-        case "codex": return "codex resume \(quote(t.id))"
-        default: return nil
-        }
     }
 
     static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }

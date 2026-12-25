@@ -8,7 +8,11 @@ public struct Lineage {
     /// 当前命令自己继承到的环境变量名字
     let inherited: Set<String>
 
-    static let known: Set<String> = ["claude", "codex", "gemini", "opencode", "pi", "dsh", "cursor-agent"]
+    /// 登记过的也算，名字就是命令名
+    static let known = Set(["claude", "codex", "gemini", "opencode", "pi", "dsh", "cursor-agent"] + Connection.all().map(\.id))
+
+    /// 调用者自称是谁；没说就当离得最近的那个 Agent
+    private let me: String?
 
     /// 只有这两个环境变量会读值：Juggle 自己的暗号，和 Rex 的终端编号
     static let readable = ["JUGGLE_HAND", "REX_BLOCK"]
@@ -19,7 +23,8 @@ public struct Lineage {
     }
 
     /// 从当前进程的上级开始；也可以指定从哪个进程看起
-    public init(from start: pid_t? = nil) {
+    public init(from start: pid_t? = nil, as me: String? = nil) {
+        self.me = me
         inherited = start == nil ? Set(ProcessInfo.processInfo.environment.keys) : []
         var out: [Step] = []
         var pid = start ?? getppid()
@@ -49,26 +54,28 @@ public struct Lineage {
     /// 离得最近的一串同名进程是它自己（有的套了一层启动器）；再往上还有 Agent，就是被派来的
     public var isDelegated: Bool {
         let kinds = steps.map(Self.kind)
-        guard let first = kinds.firstIndex(where: { $0 != nil }) else { return false }
+        let first = kinds.firstIndex { $0 != nil }
+        guard let mine = me ?? first.flatMap({ kinds[$0] }) else { return false }
+        // 离得最近的 Agent 不是它自己：它的进程认不出来，但看得到是谁派的
+        if let first, kinds[first] != mine { return true }
         // 转到后台跑的看不到上级，但它或它的启动器还带着派它的那家的标识
         let fromClaudePlugin = steps.contains { ([$0.path] + $0.args.prefix(3)).contains { $0.contains("/.claude/plugins/") } }
-        if kinds[first] != "claude" && fromClaudePlugin { return true }
+        if mine != "claude" && fromClaudePlugin { return true }
         let marks = steps.reduce(inherited) { $0.union($1.env) }
-        if kinds[first] == "claude" ? marks.contains("CODEX_THREAD_ID") : marks.contains("CLAUDECODE") { return true }
-        let rest = kinds[first...].drop { $0 == kinds[first] }
+        if mine != "claude" && marks.contains("CLAUDECODE") || mine != "codex" && marks.contains("CODEX_THREAD_ID") { return true }
+        guard let first else { return false }
+        let rest = kinds[first...].drop { $0 == mine }
         return rest.contains { $0 != nil }
     }
 
     /// 一次性跑完就退的脚本调用，没有人在对面说话
     public var isScripted: Bool {
-        guard let me = steps.first(where: { Self.kind($0) != nil }) else { return false }
-        let args = Set(me.args.dropFirst())
-        switch Self.kind(me) {
-        case "claude": return args.contains("-p") || args.contains("--print")
-        case "codex": return args.contains("exec")
-        default: return false
-        }
+        guard let nearest = steps.first(where: { Self.kind($0) != nil }), let id = Self.kind(nearest) else { return false }
+        return !Set(nearest.args.dropFirst()).isDisjoint(with: Connection.of(id).headless ?? [])
     }
+
+    /// 离得最近的那个 Agent
+    public var nearest: String? { steps.lazy.compactMap(Self.kind).first }
 
     public var describe: String {
         steps.map { Self.kind($0) ?? "·" + ($0.path as NSString).lastPathComponent }.joined(separator: " < ")

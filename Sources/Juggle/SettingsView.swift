@@ -169,39 +169,45 @@ struct SettingsView: View {
 
 /// 版式和任务详情一样
 struct AgentSettings: View {
-    // 要读配置、问系统，面板每秒都会重画，所以不能写成初始值，见 refresh
-    @SwiftUI.State private var agents: [AgentTarget] = []
-    @SwiftUI.State private var installed: Set<String> = []
+    let talks: [Talk]
+
+    // 要读文件、问系统，面板每秒都会重画，所以不能写成初始值，见 refresh
+    @SwiftUI.State private var agents: [Connection] = []
+    @SwiftUI.State private var heard: [String: Date] = [:]
     @SwiftUI.State private var agentError: String?
     @SwiftUI.State private var copied = false
     @SwiftUI.State private var terminal = ""
     @SwiftUI.State private var terminals: [(id: String, title: String)] = []
-
-    static let howToTake = """
-    ## Juggle 任务
-
-    用户让你从 Juggle 里取任务时，执行：
-
-        J="$HOME/Library/Application Support/Juggle/bin/juggle"
-        "$J" tasks                     # 这个项目有哪些等着取的子任务
-        "$J" take 编号                  # 领取一个，按它输出的交代去做
-        "$J" suggest 编号 "子任务名"     # 发现还有该做的，提个建议，由用户决定
-
-    一次只领一个。做完就停下来等用户验收，不要自己接着领下一个。
-    """
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("接入 Agent").font(.system(size: 17, weight: .semibold))
-                    note(agents.isEmpty ? "这台电脑上没找到 Claude Code 或 Codex。装好后回到这里就能接入。" : "接入后，在 Agent 里说话会自动切换专注，它停下来会显示“等你处理”。")
+                    note("接入后，在 Agent 里说话会自动切换专注，它停下来会显示“等你处理”。")
                 }
                 if !agents.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(agents) { agent($0) }
-                        note(agentError ?? "关掉只移除 Juggle 加的 hook。", alarm: agentError != nil)
+                        note(agentError ?? "关掉后，Juggle 不再理会它的动静。", alarm: agentError != nil)
                     }
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(agents.isEmpty ? "让 Agent 自己接进来" : "接入别的 Agent").fontWeight(.semibold)
+                        Spacer(minLength: 8)
+                        Button(copied ? "已复制" : "复制这句话") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(Guide.ask, forType: .string)
+                            copied = true
+                        }
+                        .buttonStyle(PanelButton(primary: agents.isEmpty)).probe("set.copy")
+                    }
+                    Text(Guide.ask).font(.system(size: 12)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 10).inset()
+                    note("粘贴给你在用的 Agent，它会把自己接进来，不用再下载。想移除，也跟它说一声。")
+                }
+                if !agents.isEmpty {
                     Divider()
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -213,44 +219,41 @@ struct AgentSettings: View {
                         }
                         note("列出的是系统登记的终端。用别的终端，就选“只复制命令”，粘贴过去执行。")
                     }
-                    Divider()
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("让 Agent 自己来取任务").fontWeight(.semibold)
-                            Spacer(minLength: 8)
-                            Button(copied ? "已复制" : "复制说明") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(Self.howToTake, forType: .string)
-                                copied = true
-                            }
-                            .buttonStyle(PanelButton()).probe("set.copy")
-                        }
-                        note("贴到 CLAUDE.md 或 AGENTS.md。它只看得到你放着等它来取的子任务，做完一个就停下。")
-                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(16)
         }
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in refresh() } // 回到面板时，外面可能改过
+        .task { while !Task.isCancelled { reload(); try? await Task.sleep(for: .seconds(2)) } } // 它接好的时候，你可能正看着这里
     }
 
     private func refresh() {
-        agents = AgentTarget.all.filter(\.exists)
-        installed = Set(AgentTarget.all.filter(\.isInstalled).map(\.id))
+        reload()
         terminals = Launcher.choices
         terminal = Launcher.choice
     }
 
-    private func agent(_ t: AgentTarget) -> some View {
-        let on = installed.contains(t.id)
-        return VStack(alignment: .leading, spacing: 6) {
+    private func reload() {
+        agents = Connection.all()
+        heard = agents.reduce(into: [:]) { out, c in out[c.id] = [c.last(.said), c.last(.stopped), talks.filter { $0.agent == c.id }.map(\.lastAt).max()].compactMap { $0 }.max() }
+    }
+
+    private func agent(_ c: Connection) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(t.title)
+                Text(c.title).lineLimit(1)
                 Spacer(minLength: 8)
-                Toggle(t.title, isOn: Binding(get: { on }, set: { set(t, $0) })).toggleStyle(.switch).controlSize(.small).tint(Look.red).labelsHidden().probe("set.agent." + t.id)
+                Toggle(c.title, isOn: Binding(get: { c.isOn }, set: { set(c, $0) })).toggleStyle(.switch).controlSize(.small).tint(Look.red).labelsHidden().probe("set.agent." + c.id)
             }
-            if t.needsTrust && on { note("首次接入要在 \(t.title) 里输入 /hooks，信任 Juggle 的两条 hook") }
+            if !c.isOn {
+                note("已关掉")
+            } else if let at = heard[c.id] {
+                let ago = Date().timeIntervalSince(at)
+                note((ago < 60 ? "刚刚" : ago < 86400 ? AppModel.span(ago) + "前" : "\(Int(ago / 86400)) 天前") + "收到过消息")
+            } else {
+                note("还没收到过消息。新开一个它的对话，说句话试试", alarm: true)
+            }
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .inset()
@@ -260,13 +263,15 @@ struct AgentSettings: View {
         Text(text).font(.system(size: 12)).foregroundStyle(alarm ? Look.wait : Look.dim).fixedSize(horizontal: false, vertical: true)
     }
 
-    private func set(_ t: AgentTarget, _ on: Bool) {
+    private func set(_ c: Connection, _ on: Bool) {
+        var c = c
+        c.off = on ? nil : true
         do {
-            try on ? t.install() : t.uninstall()
+            try c.save()
             agentError = nil
         } catch {
-            agentError = "没有成功，\(t.title) 的配置没有改动：\(error.localizedDescription)"
+            agentError = "没有成功：\(error.localizedDescription)"
         }
-        installed = Set(AgentTarget.all.filter(\.isInstalled).map(\.id))
+        reload()
     }
 }

@@ -60,6 +60,7 @@ IN=$SAID CLAUDECODE=1 detached $T/up/codex -- /bin/sh -c "rm $T/up/codex; sleep 
 IN=$SAID CODEX_THREAD_ID=1 detached $T/bin/claude -- $Z hook claude; ok "Codex 派的 Claude，丢掉" "$(got)" ""
 IN=$SAID detached $T/bin/claude -p -- $Z hook claude; ok "脚本调用 claude -p，丢掉" "$(got)" ""
 IN=$SAID detached $T/bin/codex exec -- $Z hook codex; ok "脚本调用 codex exec，丢掉" "$(got)" ""
+IN=$SAID detached $T/bin/codex review -- $Z hook codex; ok "脚本调用 codex review，丢掉" "$(got)" ""
 IN='{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/w/kb","prompt":"<task-notification>x"}' detached $T/bin/claude -- $Z hook claude; ok "后台任务回来，不算你说话" "$(got)" "resumed/claude/s1//w/kb/"
 IN='{"hook_event_name":"UserPromptSubmit","session_id":"d","cwd":"/w/a","delegation_depth":1}' detached $T/bin/daemon -- $Z hook dsh; ok "DSH 的子任务，丢掉" "$(got)" ""
 IN='{"hook_event_name":"AfterAgent","session_id":"g","cwd":"/w/a","prompt_response":"好了"}' detached $T/bin/daemon -- $Z hook gemini; ok "Gemini 的事件名也认" "$(got)" "stopped/gemini/g//w/a/好了"
@@ -119,25 +120,58 @@ rm -f $JUGGLE_HOME/launch/*; put ffff1111 agent=claude dir=$W prompt=做
 for i in {1..8}; do PATH=$T/fake:$PATH $Z start ffff > $T/o$i 2>&1 </dev/null & done; wait
 ok "同时跑几次，只打开一个" "$(cat $T/o* | grep -c '做|')" "1"
 
-echo "安装与移除（临时配置）"
-export CLAUDE_CONFIG_DIR=$T/c CODEX_HOME=$T/x; mkdir -p $T/c $T/x
-cp ~/.claude/settings.json $T/c/settings.json; cp ~/.codex/hooks.json $T/x/hooks.json
-for a in claude:c/settings.json codex:x/hooks.json; do n=${a%%:*}; f=$T/${a#*:}
-  $Z uninstall $n >/dev/null; rm -f $f.juggle-backup-*; cp $f $f.orig  # 先还原成没装过的样子
-  $Z install $n >/dev/null; $Z install $n >/dev/null
-  ok "$n：只多出两条，装两次也不重复" "$(python3 - $f.orig $f <<'P'
-import json,sys
-a,b=(json.load(open(p)) for p in sys.argv[1:]); h=b["hooks"]
-ours={k:[g for g in h.get(k,[]) if "juggle" in json.dumps(g)] for k in ("UserPromptSubmit","Stop")}
-n=[len(v) for v in ours.values()]
-for k in ours:
-    h[k]=[g for g in h[k] if g not in ours[k]]
-    if not h[k]: del h[k]
-print(n, a==b, list(a)==list(b))
-P
-)" "[1, 1] True True"
-  $Z uninstall $n >/dev/null; ok "$n：移除后与原文件逐字相同" "$(diff <(cat $f.orig) <(cat $f) >/dev/null && echo 相同 || diff $f.orig $f | head -6)" "相同"
-  ok "$n：改之前有备份，权限不变" "$(ls $f.juggle-backup-* | wc -l | tr -d ' ') $([[ $(stat -f %p $f) == $(stat -f %p $f.orig) ]] && echo 同)" "3 同"
-done
-echo '{ // 注释' > $T/c/settings.json; $Z install claude 2>/dev/null; ok "配置读不懂就不动它" "$(cat $T/c/settings.json)" '{ // 注释'
+echo "Agent 自己登记（临时数据）"
+export CLAUDE_CONFIG_DIR=$T/c CODEX_HOME=$T/x; mkdir -p $T/c $T/x; cp $T/bin/daemon $T/bin/newbie
+echo '{"hooks":{"Stop":[{"hooks":[{"command":"\"$HOME/Library/Application Support/Juggle/bin/juggle\" hook claude"}]}]}}' > $T/c/settings.json; echo '{"hooks":{}}' > $T/x/hooks.json
+SUM=$(cat $T/c/* $T/x/* | shasum); rm -rf $JUGGLE_HOME/agents $JUGGLE_HOME/inbox
+ok "以前接好的自动补登记，没接过的不补" "$(detached $Z status)" $'Claude Code（claude）：已登记\n  说话：还没收到过\n  停下：还没收到过'
+ok "补的登记只记名字，其余跟着默认的走" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])))' $JUGGLE_HOME/agents/claude.json)" "{'id': 'claude', 'title': 'Claude Code'}"
+ok "只看一眼，不改它们的配置" "$(cat $T/c/* $T/x/* | shasum)" "$SUM"
+ok "没登记过，说得清楚" "$(detached $Z check newbie)" "newbie：还没登记"
+ok "名字不能带路径" "$(detached $Z connect ../x) $(ls $JUGGLE_HOME/agents)" "名字只能用小写字母、数字和连字符，请用你在终端里的命令名。 claude.json"
+ok "开对话的命令没留位置，会提醒，也不登记" "$(detached $Z connect newbie --start '["newbie"]') $(ls $JUGGLE_HOME/agents)" "--start 里要有 {prompt}，会换成交代给你的话。 claude.json"
+ok "没写成数组，会给例子" "$(detached $Z connect newbie --start 'newbie {prompt}')" "--start 要写成 JSON 数组，一项一个参数，例如 '[\"gemini\",\"-i\",\"{prompt}\"]'。"
+RAW='{"session_id":"n1","cwd":"/w/kb","prompt":"继续","last_assistant_message":"写好了"}'
+IN=$RAW detached $T/bin/claude -- $T/bin/newbie -- $Z hook newbie said; ok "没登记的进程认不出来，但看得到是 Claude 派的，丢掉" "$(got)" ""
+detached $T/bin/newbie -- $Z connect newbie --title 新来的 --start '["newbie","chat","--say={prompt}"]' --resume '["newbie","open","{session}"]' --headless '["run","-q"]' >/dev/null
+ok "登记之后看得到" "$(detached $Z check newbie | head -1)" "新来的（newbie）：已登记"
+ok "名字和自己的进程对不上，会提醒" "$(detached $T/bin/newbie -- $Z connect other | grep -c '名字应当写 newbie')" "1"
+detached $Z disconnect other >/dev/null
+IN=$RAW detached $T/bin/newbie -- $Z hook newbie said; ok "直接写明是说话，不用认识它的事件名" "$(got)" "said/newbie/n1//w/kb/"
+IN=$RAW detached $T/bin/newbie -- $Z hook newbie stopped; ok "直接写明是停下" "$(got)" "stopped/newbie/n1//w/kb/写好了"
+ok "接通没有，查得出来" "$(detached $Z check newbie | grep -c "$(date +%Y-%m-%d)")" "2"
+IN=$RAW detached $T/bin/newbie run -- $Z hook newbie said; ok "新来的一次性调用，丢掉" "$(got)" ""
+IN=$RAW detached $T/bin/newbie -- /bin/sh -c "$T/bin/claude -- $Z hook claude said; true"; ok "新来的派 Claude，丢掉" "$(got)" ""
+IN=$RAW detached $T/bin/claude -- /bin/sh -c "$T/bin/newbie -- $Z hook newbie said; true"; ok "Claude 派新来的，丢掉" "$(got)" ""
+IN=$RAW detached $T/bin/newbie -- $Z hook claude said; ok "新来的顺带执行了 Claude 的 hook，不会记成 Claude 的" "$(got)" ""
+detached $T/bin/newbie -q -- $Z said --agent newbie --dir /w/x --session q; ok "自己传值的，一次性调用也丢掉" "$(got)" ""
+detached $T/bin/newbie -- $Z resumed --agent newbie --dir /w/x --session q; ok "可以报自己又跑起来了" "$(got)" "resumed/newbie/q//w/x/"
+JUGGLE_HAND=tok REX_BLOCK=block:1 detached $T/bin/newbie -- $Z said --agent newbie --dir /w/x --session q
+ok "自己传值的，也带上交给它时的暗号和终端" "$(cat $JUGGLE_HOME/inbox/*.json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("hand"), d.get("block"))')" "tok block:1"; got >/dev/null
+rm -rf $JUGGLE_HOME/claims; detached $T/bin/newbie -- $Z take b100 --session n9 >/dev/null
+ok "领取时认得出是谁" "$(cat $JUGGLE_HOME/inbox/*.json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["agent"], d["session"])')" "newbie n9"; got >/dev/null; rm -rf $JUGGLE_HOME/claims
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["off"]=True; json.dump(d,open(sys.argv[1],"w"))' $JUGGLE_HOME/agents/newbie.json
+IN=$RAW detached $T/bin/newbie -- $Z hook newbie said; ok "你在设置里关掉的，不理会" "$(got)" ""
+ok "关掉的也领不了任务" "$(detached $T/bin/newbie -- $Z take b100 --session n9)" "用户在 Juggle 的设置里关掉了 新来的，打开后才能领取。"
+detached $Z connect newbie >/dev/null; ok "再登记一次就又打开，原来填的都在" "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["title"], d["resume"], d.get("off"))' $JUGGLE_HOME/agents/newbie.json)" "新来的 ['newbie', 'open', '{session}'] None"
+cp $T/fake/codex $T/fake/newbie; rm -rf $JUGGLE_HOME/launch/*(N)
+put abcd1111 agent=newbie dir=$W hand=tok "prompt=$MSG"
+ok "按它登记的命令打开对话，多行和引号原样送到" "$(PATH=$T/fake:$PATH $Z start abcd)" "$W"$'\ntok\n'"chat|--say=$MSG|"
+put abce1111 agent=newbie dir=$W resume=n1
+ok "按它登记的命令接着原来的对话" "$(PATH=$T/fake:$PATH $Z start abce | one)" "$W  open|n1|"
+detached $Z disconnect newbie >/dev/null; ok "移除登记，不留东西" "$(ls $JUGGLE_HOME/agents)" "claude.json"
+
+echo "安装（临时目录）"
+mkdir -p $T/src/Juggle.app/Contents/MacOS $T/apps; cp $Z $T/src/Juggle.app/Contents/MacOS/Juggle
+echo '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Juggle</string><key>CFBundleIdentifier</key><string>t.t</string></dict></plist>' > $T/src/Juggle.app/Contents/Info.plist
+codesign --force -s - $T/src/Juggle.app 2>/dev/null; ditto -ck --keepParent $T/src/Juggle.app $T/Juggle.zip
+mkdir -p $JUGGLE_HOME/bin; cp $Z $JUGGLE_HOME/bin/juggle
+setup() { JUGGLE_NO_OPEN=1 JUGGLE_APPS=$T/apps JUGGLE_URL=$1 ./install.sh 2>&1 }
+count() { grep -c -- "$1" <<< "$OUT" }
+OUT=$(setup file://$T/none.zip); ok "没装过又下载不到，说没装好" "$(count '没有装好：下载失败') $(count '# 把 Juggle 接入你自己') $(ls $T/apps)" "1 0 "
+head -c 60000 $T/Juggle.zip > $T/half.zip
+OUT=$(setup file://$T/half.zip); ok "下载到一半的不会装上" "$(count '没有装好：下载的文件不完整') $(ls $T/apps)" "1 "
+OUT=$(setup file://$T/Juggle.zip); ok "没装过就下载，装好后给出接入说明" "$(ls $T/apps) $(count '^装好了') $(count '# 把 Juggle 接入你自己')" "Juggle.app 1 1"
+OUT=$(setup file://$T/none.zip); ok "第二个 Agent 来装：不下载，直接给接入说明" "$(count '不再下载') $(count '正在下载') $(count '# 把 Juggle 接入你自己')" "1 0 1"
+ok "说明里的命令就是应用放好的那一个" "$(eval "$(grep -m1 '^    J=' <<< "$OUT")"; echo $J)" "$HOME/Library/Application Support/Juggle/bin/juggle"
 rm -rf $T; echo; echo "通过 $P，失败 $F"; [[ $F == 0 ]]

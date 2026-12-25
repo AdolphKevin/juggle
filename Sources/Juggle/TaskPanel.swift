@@ -299,7 +299,7 @@ struct TaskPanelView: View {
         if section == .report {
             EmptyView()
         } else if section == .settings {
-            column(AgentSettings())
+            column(AgentSettings(talks: s.talks))
         } else if let it = shown {
             column(TaskDetail(model: model, item: it, done: e.task(it.id) == nil, stay: { picked = it.id }).id(it.id))
         }

@@ -303,6 +303,10 @@ enum SelfTest {
         w.setContentSize(NSSize(width: 1080, height: 748)); await pause(0.4); shot(w, "20-settings-panel")
         w.setContentSize(NSSize(width: 1080, height: 928)); await pause(0.4) // 够高才不用滚动，下面按位置点
         shot(w, "20-settings")
+        check("还没有 Agent 接进来，只给那句话", Probe.frame("set.copy") != nil && Probe.frame("set.agent.codex") == nil && Guide.ask.contains(#"/Juggle/bin/juggle" guide"#), Guide.ask)
+        _ = cli(["connect", "codex"]); _ = cli(["connect", "my-agent", "--title", "我的 Agent"])
+        check("它自己登记完，开着的设置里马上看得到", await wait(4) { Probe.frame("set.agent.codex") != nil && Probe.frame("set.agent.my-agent") != nil })
+        shot(w, "20-settings-agents")
         check("设置和任务用同样的分栏，计时条还在", Probe.frame("set.work.more") != nil && Probe.frame("set.agent.codex") != nil && Probe.frame("dock.start") != nil)
         await tap("set.work.more", w)
         check("专注时长加一档：30 分钟", m.state.workMinutes == 30, "\(m.state.workMinutes)")
@@ -388,12 +392,7 @@ enum SelfTest {
         await tap("set.theme.system", w)
         check("改回跟随系统", NSApp.appearance == nil && Theme.choice == .system)
 
-        await tap("set.agent.codex", w)
-        let hooks = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CODEX_HOME"]!).appendingPathComponent("hooks.json")
-        check("打开 Codex 接入，写进配置", (try? String(contentsOf: hooks, encoding: .utf8))?.contains("hook codex") == true)
         shot(w, "21-settings-changed")
-        await tap("set.agent.codex", w)
-        check("关掉就移除", (try? String(contentsOf: hooks, encoding: .utf8))?.contains("hook codex") != true)
         await tap("section.now", w)
         check("点左边的分类，离开设置回到任务", m.section == .now && Probe.frame("newTask") != nil)
         await tap("section.settings", w)
@@ -411,6 +410,21 @@ enum SelfTest {
         let byItself = await wait(6) { m.state.phase == .resting }
         await pause(0.3)
         check("到点自己开始休息，也只响铃、不弹小窗", byItself && bar().hasPrefix("休息 00:0") && Chime.playing?.isPlaying == true && !d.clockPanel.isVisible, bar())
+
+        print("设置：理不理某个 Agent")
+        d.openSettings(); await pause(0.4) // 放在最后：说话会开始新的一轮
+        func said(_ id: String) async -> Bool {
+            _ = cli(["said", "--agent", "my-agent", "--dir", "/w/" + id, "--session", id])
+            return await wait(3) { m.state.talks.contains { $0.id == id && $0.agent == "my-agent" } }
+        }
+        let on = await said("on1")
+        await tap("set.agent.my-agent", w); await pause(0.3); shot(w, "21-settings-agent-off")
+        let off = await said("off1")
+        await tap("set.agent.my-agent", w)
+        let again = await said("on2")
+        check("关掉就不理它的动静，再打开又理", on && !off && again, "\(on) \(off) \(again)")
+        check("设置里改开关，不碰 Agent 的配置", (try? FileManager.default.contentsOfDirectory(atPath: ProcessInfo.processInfo.environment["CODEX_HOME"]!)) == [])
+        w.close()
     }
 
     /// 试用反馈里的几条，按当时的步骤走一遍
@@ -688,7 +702,7 @@ enum SelfTest {
 
         print("现在打开对话")
         let main = m.engine.main?.name
-        try? AgentTarget.all.first { $0.id == "claude" }!.install()
+        _ = cli(["connect", "claude"])
         await tap("hand.补一张关系图", w); await pause(0.5)
         guard let sheet2 = w.attachedSheet else { check("弹出交给 Agent", false); return }
         await tap("sheet.send", sheet2)

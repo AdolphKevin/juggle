@@ -25,7 +25,7 @@ public struct Knock: Codable, Equatable {
         self.title = title; self.transcript = transcript; self.sub = sub
     }
 
-    /// 各家 hook 的事件名对应到两件事
+    /// 有几家 hook 的事件名本来就认得；其余的在命令里直接写明是哪件事
     static let names: [String: Kind] = [
         "UserPromptSubmit": .said, "Stop": .stopped,        // Claude Code、Codex、DSH 插件
         "BeforeAgent": .said, "AfterAgent": .stopped,       // Gemini CLI
@@ -38,9 +38,9 @@ public struct Knock: Codable, Equatable {
 
     /// 解析 hook 从标准输入给的 JSON；认不得就返回 nil
     /// projectDir：Claude 会另外给出对话所属的项目目录。它中途 cd 时 cwd 会跟着变，不能用来认归属
-    public init?(hook data: Data, agent: String, projectDir: String? = nil, now: Date = Date()) {
+    public init?(hook data: Data, agent: String, kind stated: Kind? = nil, projectDir: String? = nil, now: Date = Date()) {
         guard let d = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let name = d["hook_event_name"] as? String, var kind = Self.names[name],
+              var kind = stated ?? (d["hook_event_name"] as? String).flatMap({ Self.names[$0] }),
               let session = d["session_id"] as? String, !session.isEmpty,
               let dir = projectDir ?? d["cwd"] as? String, !dir.isEmpty else { return nil }
         // 有些工具把子任务也报在同一个事件里

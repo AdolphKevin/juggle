@@ -298,8 +298,9 @@ struct HandoffSheet: View {
     @SwiftUI.State private var dir = ""
     @SwiftUI.State private var extra: String?
     @SwiftUI.State private var prompt = ""
+    @SwiftUI.State private var agents: [Connection] = []
 
-    private var connected: Bool { AgentTarget.all.first { $0.id == agent }?.isInstalled == true }
+    private var connected: Bool { agents.contains { $0.id == agent } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -307,10 +308,7 @@ struct HandoffSheet: View {
                 Text("交给 Agent").font(.system(size: 17, weight: .semibold))
                 Text(item.name + " / " + sub.name).foregroundStyle(.secondary).lineLimit(2)
             }
-            Picker("用哪个", selection: $agent) {
-                ForEach(Launcher.agents, id: \.id) { Text($0.title).tag($0.id) }
-            }
-            .pickerStyle(.radioGroup).horizontalRadioGroupLayout()
+            if agents.count > 3 { which.pickerStyle(.menu) } else if !agents.isEmpty { which.pickerStyle(.radioGroup).horizontalRadioGroupLayout() }
             HStack {
                 Picker("在哪个目录", selection: $dir) {
                     if dir.isEmpty { Text("请选择").tag("") }
@@ -328,7 +326,7 @@ struct HandoffSheet: View {
                 TextEditor(text: $prompt).font(.system(size: 13)).scrollContentBackground(.hidden).padding(6)
                     .inset(Look.card).frame(height: 160)
             }
-            Text(connected ? "它停下来时会显示“等你处理”。要不要算完成，由你来勾。" : "还没接入 \(Launcher.title(agent))，Juggle 不知道它什么时候停下。请先到设置里打开。")
+            Text(connected ? "它停下来时会显示“等你处理”。要不要算完成，由你来勾。" : "还没有能从这里打开的 Agent。请到设置的“接入 Agent”里复制那句话，让它自己接进来。")
                 .font(.system(size: 12)).foregroundStyle(connected ? Color.secondary : Look.wait)
             HStack {
                 Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
@@ -343,9 +341,15 @@ struct HandoffSheet: View {
         }
         .padding(22).frame(width: 500).background(Look.page)
         .onAppear {
+            agents = Launcher.agents
+            if !connected, let first = agents.first { agent = first.id }
             dir = model.dirs(for: item).first ?? ""
             prompt = Waiting.brief(sub: sub.name, task: item.name, note: item.note)
         }
+    }
+
+    private var which: some View {
+        Picker("用哪个", selection: $agent) { ForEach(agents) { Text($0.title).tag($0.id) } }
     }
 
     private func choose() {

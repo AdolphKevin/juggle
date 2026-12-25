@@ -2,25 +2,32 @@ import Foundation
 import JuggleHooks
 
 let usage = """
-Juggle 的接入命令。任何工具在这两个时刻调用它，就能接进来：
-  juggle said    --dir 目录 --session 对话编号 [--agent 名字] [--title 对话标题]
-  juggle stopped --dir 目录 --session 对话编号 [--agent 名字] [--title 对话标题] [--text 最后一句]
+让 Agent 把自己接进来：
+  juggle guide                         写给 Agent 看的接入说明
+  juggle guide remove                  移除的说明
+
+Agent 在这两个时刻调用：
+  juggle said    --agent 名字 --dir 目录 --session 对话编号 [--title 对话标题]
+  juggle stopped --agent 名字 --dir 目录 --session 对话编号 [--title 对话标题] [--text 最后一句]
+  juggle resumed --agent 名字 --dir 目录 --session 对话编号     不是人说的话让它又跑起来了
+  juggle hook    名字 said|stopped                             同上，从标准输入读 hook 给的 JSON
+
+登记：
+  juggle connect 名字 [--title 显示名] [--start JSON数组] [--resume JSON数组] [--headless JSON数组]
+  juggle disconnect 名字
+  juggle check 名字                    登记了没有、最近一次收到消息是什么时候
+  juggle status                        登记过哪些
 
 在对话里取任务做（只看得到人放着等 Agent 来取的）：
   juggle tasks   [--dir 目录]          这个项目有哪些能做的，不给目录就用当前目录
   juggle take    编号                  领取一个，一个只能领一次
   juggle suggest 编号 "子任务名"        建议加一个子任务，由人决定要不要
 
-给支持 hook 的 Agent 用（从标准输入读 JSON）：
-  juggle hook <agent>
-
 打开 Juggle 里交给 Agent 的对话，在哪个终端里跑都行：
   juggle start   [编号]                不给编号就打开刚刚交出去的那个
 
-管理：
-  juggle install|uninstall claude|codex
-  juggle status
-  juggle lineage [进程号]   查看是谁调用的
+查问题：
+  juggle lineage [进程号]              查看是谁调用的
 """
 
 func fail(_ message: String) -> Never {
@@ -33,17 +40,71 @@ func option(_ name: String) -> String? {
     return CommandLine.arguments[i + 1]
 }
 
+/// 一项一个参数的 JSON 数组
+func list(_ name: String) -> [String]? {
+    guard let text = option(name) else { return nil }
+    guard let a = try? JSONDecoder().decode([String].self, from: Data(text.utf8)), a.first?.isEmpty == false else {
+        fail("--\(name) 要写成 JSON 数组，一项一个参数，例如 '[\"gemini\",\"-i\",\"{prompt}\"]'。")
+    }
+    return a
+}
+
+/// 投进收件箱。你在设置里关掉的，安静退出
+func report(_ knock: Knock, _ line: Lineage) throws {
+    var k = knock
+    let from = Connection.find(k.agent)
+    if from?.isOn == false { return }
+    k.hand = line.mark("JUGGLE_HAND")
+    k.block = line.mark("REX_BLOCK")
+    try Inbox.drop(k)
+    from?.heard(k.kind)
+}
+
+func show(_ c: Connection) {
+    func ago(_ kind: Knock.Kind) -> String {
+        guard let at = c.last(kind) else { return "还没收到过" }
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return f.string(from: at)
+    }
+    print("\(c.title)（\(c.id)）：已登记\(c.isOn ? "" : "，用户在设置里关掉了")\n  说话：\(ago(.said))\n  停下：\(ago(.stopped))")
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 switch args.first {
+case "guide":
+    print(args.count > 1 && args[1] == "remove" ? Guide.remove : Guide.connect)
+case "connect":
+    guard args.count > 1, !args[1].hasPrefix("--") else { fail(usage) }
+    var c = Connection.of(args[1])
+    if let t = option("title") { c.title = t }
+    if let a = list("start") { c.start = a }
+    if let a = list("resume") { c.resume = a }
+    if let a = list("headless") { c.headless = a }
+    c.off = nil
+    do { try c.save() } catch { fail(error.localizedDescription) }
+    show(c)
+    if let near = Lineage().nearest, near != c.id { print("注意：现在运行这条命令的是 \(near)。如果你是在接入自己，名字应当写 \(near)，否则会被当成别的 Agent 派来的。") }
+case "disconnect":
+    guard args.count > 1 else { fail(usage) }
+    guard let c = Connection.find(args[1]) else { fail("没有登记过 \(args[1])。") }
+    Connection.remove(c.id)
+    print("已经移除 \(c.title) 的登记。它自己配置里的命令要由它删掉，见 juggle guide remove。")
+case "check":
+    guard args.count > 1 else { fail(usage) }
+    guard let c = Connection.find(args[1]) else { fail("\(args[1])：还没登记") }
+    show(c)
+case "status":
+    let all = Connection.all()
+    if all.isEmpty { print("还没有 Agent 接进来。") }
+    all.forEach(show)
 case "hook":
     // 被别的 Agent 派来的、脚本调用的，都不是你在说话，安静退出
-    let line = Lineage()
+    let who = args.count > 1 ? args[1] : "agent", line = Lineage(as: args.count > 1 ? who : nil)
     guard !line.isDelegated, !line.isScripted,
-          var knock = Knock(hook: FileHandle.standardInput.readDataToEndOfFile(), agent: args.count > 1 ? args[1] : "agent",
-                            projectDir: args.last == "claude" ? ProcessInfo.processInfo.environment["CLAUDE_PROJECT_DIR"] : nil) else { exit(0) }
-    knock.hand = line.mark("JUGGLE_HAND")
-    knock.block = line.mark("REX_BLOCK")
-    try? Inbox.drop(knock)
+          let knock = Knock(hook: FileHandle.standardInput.readDataToEndOfFile(), agent: who, kind: args.count > 2 ? Knock.Kind(rawValue: args[2]) : nil,
+                            projectDir: who == "claude" ? ProcessInfo.processInfo.environment["CLAUDE_PROJECT_DIR"] : nil) else { exit(0) }
+    try? report(knock, line)
 case "tasks":
     let dir = URL(fileURLWithPath: option("dir") ?? FileManager.default.currentDirectoryPath).standardizedFileURL.path
     let found = Waiting.all().filter { $0.matches(dir) }
@@ -51,17 +112,20 @@ case "tasks":
     for w in found { print("\(w.code)  \(w.task) / \(w.name)") }
 case "take":
     guard args.count > 1, !args[1].hasPrefix("--") else { fail(usage) }
-    let line = Lineage()
+    let line = Lineage(as: option("agent"))
     // 被派来的和一次性的不会报告停下，领了就永远显示在处理
     if line.isDelegated || line.isScripted { fail("只有人直接打开的对话才能领取。") }
     let env = ProcessInfo.processInfo.environment
     let who = env["CLAUDE_CODE_SESSION_ID"].map { ("claude", $0) } ?? env["CODEX_THREAD_ID"].map { ("codex", $0) }
     guard let session = option("session") ?? who?.1 else { fail("认不出是哪个对话，请加上 --session 对话编号。") }
+    let agent = option("agent") ?? who?.0 ?? line.nearest ?? "agent"
+    // 关掉之后听不到它停下，领了也会永远显示在处理
+    if let c = Connection.find(agent), !c.isOn { fail("用户在 Juggle 的设置里关掉了 \(c.title)，打开后才能领取。") }
     switch Waiting.find(args[1]) {
     case .failure(let e): fail(e.message)
     case .success(let w):
         guard w.claim(by: session) else { fail("\(w.code) 已经被领走了。") }
-        var k = Knock(kind: .took, session: session, agent: option("agent") ?? who?.0 ?? "agent",
+        var k = Knock(kind: .took, session: session, agent: agent,
                       dir: FileManager.default.currentDirectoryPath, sub: w.id)
         k.block = line.mark("REX_BLOCK")
         do { try Inbox.drop(k) } catch { w.unclaim(); fail(error.localizedDescription) }
@@ -79,26 +143,18 @@ case "suggest":
     switch Waiting.find(args[1], claimed: true) {
     case .failure(let e): fail(e.message)
     case .success(let w):
-        let who = option("agent") ?? (ProcessInfo.processInfo.environment["CODEX_THREAD_ID"] != nil ? "codex" : "claude")
+        let who = option("agent") ?? (ProcessInfo.processInfo.environment["CODEX_THREAD_ID"] != nil ? "codex" : Lineage().nearest ?? "claude")
         do { try Inbox.drop(Knock(kind: .suggested, session: "", agent: who, dir: "", text: String(args[2].prefix(100)), sub: w.id)) } catch { fail(error.localizedDescription) }
         print("已作为建议提交，由人决定要不要加入。")
     }
-case "said", "stopped":
-    guard let dir = option("dir"), let session = option("session") else { fail(usage) }
-    if Lineage().isDelegated { exit(0) }
+case "said", "stopped", "resumed":
+    guard let dir = option("dir"), let session = option("session"), let kind = Knock.Kind(rawValue: args[0]) else { fail(usage) }
+    let line = Lineage(as: option("agent"))
+    if line.isDelegated || line.isScripted { exit(0) }
     do {
-        try Inbox.drop(Knock(kind: args[0] == "said" ? .said : .stopped, session: session, agent: option("agent") ?? "agent",
-                             dir: URL(fileURLWithPath: dir).standardizedFileURL.path, text: Knock.lastLine(option("text") ?? ""), title: option("title")))
+        try report(Knock(kind: kind, session: session, agent: option("agent") ?? "agent", dir: URL(fileURLWithPath: dir).standardizedFileURL.path,
+                         text: kind == .stopped ? Knock.lastLine(option("text") ?? "") : "", title: option("title")), line)
     } catch { fail(error.localizedDescription) }
-case "install", "uninstall":
-    guard args.count > 1, let t = AgentTarget.all.first(where: { $0.id == args[1] }) else { fail(usage) }
-    do {
-        try args[0] == "install" ? t.install() : t.uninstall()
-        print("\(t.title)：\(t.isInstalled ? "已接入" : "已移除")  \(t.file.path)")
-        if t.isInstalled && t.needsTrust { print("还差一步：在 \(t.title) 里输入 /hooks，信任这两条新 hook。") }
-    } catch { fail(error.localizedDescription) }
-case "status":
-    for t in AgentTarget.all { print("\(t.title)：\(t.isInstalled ? "已接入" : t.exists ? "未接入" : "未安装")") }
 case "lineage":
     print((args.count > 1 ? Int32(args[1]).map { Lineage(from: $0) } : nil)?.describe ?? Lineage().describe)
 default:

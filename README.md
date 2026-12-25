@@ -4,6 +4,16 @@
 
 Juggle 是一个 macOS 应用：任务面板里管理全部任务，菜单栏上常驻一个番茄钟。手上只有一个任务，它就陪你专心做完；同时有好几个，它帮你记着其余的。名字取自抛接球：手里一次只有一个，其余的也不掉。
 
+## 安装
+
+对你在用的 Agent（Claude Code、Codex、Gemini CLI 等）说：
+
+> 请照 https://raw.githubusercontent.com/AdolphKevin/juggle/main/INSTALL.md 安装 Juggle，并接入你自己。
+
+它会下载、打开 Juggle，再把自己接进来。还想接别的 Agent，就对那个 Agent 说同一句：装过了就不会再下载，只做接入。
+
+需要 macOS 14 以上和 Apple 芯片。
+
 ## 为什么需要它
 
 有了 AI，一个人可以同时推进好几个任务：这边等 AI 写代码，那边定方案，中间还要给同事整理一份设计。AI 可以同时跑很多个，人的注意力一次只能放在一个上。
@@ -75,16 +85,16 @@ Juggle 是一个 macOS 应用：任务面板里管理全部任务，菜单栏上
 
 ### 交给 Agent
 
-点子任务右边的纸飞机“交给 Agent”，选好用谁、在哪个目录，交代的话可以改：
+点子任务右边的纸飞机“交给 Agent”，选好用哪个 Agent、在哪个目录，交代的话可以改：
 
 - **现在打开对话**：替你在终端里打开，用哪个终端在设置里选；没列出来的，选“只复制命令”粘贴过去执行。默认在单独的 worktree 里改，不碰你手上的代码。
-- **放着等它来取**：你在任意对话里说“去 Juggle 取任务”，它自己来领。先到设置里“复制说明”，贴进项目的 CLAUDE.md 或 AGENTS.md。
+- **放着等它来取**：你在任意对话里说“去 Juggle 取任务”，它自己来领。怎么领，它接入时就学会了。
 
 它停下来就显示“等你处理”，由你验收、勾完成。做完一个就停，不会自己接着领。
 
 指挥 AI 时很容易停不下来，所以默认由你手动结束，超出的时间也算专注。Juggle 不看你动没动键盘鼠标，什么时候结束由你说了算；只有电脑睡着的时间不算。想到点就停，在设置里选“自动结束，开始休息”。
 
-设置在任务面板的左下角，点小窗底部的齿轮，或右键菜单栏图标选“设置”也能直接到。可以改每轮时长、时间到之后怎么办、提示音、快捷键、主题（跟随系统、浅色、深色）和接入哪些 Agent。提示音有颂钵、竖琴、木琴等九种，也能用自己的音频；快捷键可以录成任意组合键。
+设置在任务面板的左下角，点小窗底部的齿轮，或右键菜单栏图标选“设置”也能直接到。可以改每轮时长、时间到之后怎么办、提示音、快捷键、主题（跟随系统、浅色、深色）和理会哪些 Agent。提示音有颂钵、竖琴、木琴等九种，也能用自己的音频；快捷键可以录成任意组合键。
 
 跟 Agent 新开一个对话，就有了一个新任务：直接进“进行中”，马上成为当前专注，照常计时，只是标着“没归类”。同一个目录里开几个对话，就是几个任务；那个目录已经归给某个任务的，才直接算它的。名字取自 Agent 给对话起的标题，压到 10 个字以内；自己改过名就不再跟着变。
 
@@ -103,7 +113,7 @@ Juggle 是一个 macOS 应用：任务面板里管理全部任务，菜单栏上
 - **专注时不打断。** AI 停下来只更新状态，不弹窗、不响铃；到点的提醒也等这一轮结束。
 - **只说事实，不替你判断。** 告诉你几轮没看，不说哪个更急。只有你自己定的提醒才会响。
 - **只管你自己手上的。** 可以定日期和提醒，但没有负责人和优先级，团队的计划留在原来的工具里。
-- **不绑定工具。** 任何 Agent 只要能在“你说话”和“它停下”时执行一条命令，就能接入。
+- **不绑定工具。** 任何 Agent 只要能在“你说话”和“它停下”时执行一条命令，就能把自己接进来。Juggle 不改任何 Agent 的配置。
 - **数据留在本机。** 不联网，不保存你对 Agent 说的话，只读它给对话起的标题。交给 Agent 的话先存在本机，对话一打开就删掉。
 
 ## 用词
@@ -116,15 +126,19 @@ Juggle 是一个 macOS 应用：任务面板里管理全部任务，菜单栏上
 
 ## 接入 Agent
 
-打开设置，在“接入 Agent”里打开或关掉 Claude Code、Codex。
+**装一次，各接各的。** 打开设置，在“接入 Agent”里点“复制这句话”，粘贴给要接入的 Agent。它会读一份说明，改好自己的配置，再向 Juggle 登记。接好的都列在设置里，写着多久前收到过消息；关掉开关，Juggle 就不再理会它。想移除，也跟它说一声。
 
-其他工具只要在两个时刻执行一条命令就能接进来：
+Juggle 不认识、也不需要认识各家 Agent，只约定这几条命令：
 
     J="$HOME/Library/Application Support/Juggle/bin/juggle"
-    "$J" said    --dir 目录 --session 对话编号
-    "$J" stopped --dir 目录 --session 对话编号 --text 最后一句 --title 对话标题
+    "$J" guide                                # 写给 Agent 看的接入说明；guide remove 是移除的说明
+    "$J" said    --agent 名字 --dir 目录 --session 对话编号
+    "$J" stopped --agent 名字 --dir 目录 --session 对话编号 --text 最后一句 --title 对话标题
+    "$J" hook    名字 said|stopped             # 同上，从标准输入读 hook 给的 JSON
+    "$J" connect 名字 --title 显示名 --start '["命令","{prompt}"]' --resume '["命令","{session}"]'
+    "$J" check   名字                          # 接通没有
 
-`--title` 可以不给，给了就用它当任务名。Claude Code、Codex 的标题会自动读取。
+“名字”是它在终端里的命令名。`--start`、`--resume` 是怎么打开新对话、怎么接着原来的对话，登记了才能从 Juggle 里把任务交给它。`--title` 可以不给，给了就用它当任务名。Claude Code、Codex 的标题会自动读取，`--start` 这些也不用填。
 
 被别的 Agent 派出来的、脚本调用的，会自动忽略。只存目录、对话编号、对话标题和它停下时的最后一句，不存你说的话。
 
@@ -139,9 +153,10 @@ Juggle 是一个 macOS 应用：任务面板里管理全部任务，菜单栏上
 需要 macOS 14 以上和 Swift 工具链。
 
 - `./build.sh`：打包成 `dist/Juggle.app`
+- `./release.sh`：再压成 `dist/Juggle.zip`，用来发 GitHub Release，只打包不上传
 - `swift run --scratch-path .build-check EngineCheck`：规则检查
 - `swift run --scratch-path .build-check SoundCheck [目录]`：提示音检查，给了目录就把声音导出成 WAV
-- `./hookcheck.sh`：接入命令检查，用假的 Agent 进程和临时配置
+- `./hookcheck.sh`：接入命令和安装脚本的检查，用假的 Agent 进程和临时目录
 - `./selftest.sh`：界面自检，用独立数据，不碰正式数据
 
-计时和 Agent 状态的规则在 `Sources/JuggleCore/Engine.swift`，子任务、番茄钟、日期和派活的规则在 `Tasks.swift`，专注报表的在 `Report.swift`。哪些数据可以给别的设备、两边都改了听谁的，在 `Shared.swift`；还没有接 iCloud。界面设计稿是 `docs/task-panel-design.html` 和 `docs/focus-report-design.html`。数据在 `~/Library/Application Support/Juggle/state.json`，不联网；旧格式第一次打开会升级，原样留在旁边的 `state-before-sync.json`。
+写给 Agent 的接入说明在 `Sources/JuggleHooks/Guide.swift`，登记在 `Connection.swift`，安装脚本是 `install.sh`。计时和 Agent 状态的规则在 `Sources/JuggleCore/Engine.swift`，子任务、番茄钟、日期和派活的规则在 `Tasks.swift`，专注报表的在 `Report.swift`。哪些数据可以给别的设备、两边都改了听谁的，在 `Shared.swift`；还没有接 iCloud。界面设计稿是 `docs/task-panel-design.html` 和 `docs/focus-report-design.html`。数据在 `~/Library/Application Support/Juggle/state.json`，不联网；旧格式第一次打开会升级，原样留在旁边的 `state-before-sync.json`。
