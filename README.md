@@ -160,3 +160,9 @@ Juggle 不认识、也不需要认识各家 Agent，只约定这几条命令：
 - `./selftest.sh`：界面自检，用独立数据，不碰正式数据
 
 写给 Agent 的接入说明在 `Sources/JuggleHooks/Guide.swift`，登记在 `Connection.swift`，安装脚本是 `install.sh`。计时和 Agent 状态的规则在 `Sources/JuggleCore/Engine.swift`，子任务、番茄钟、日期和派活的规则在 `Tasks.swift`，专注报表的在 `Report.swift`。哪些数据可以给别的设备、两边都改了听谁的，在 `Shared.swift`；还没有接 iCloud。界面设计稿是 `docs/task-panel-design.html` 和 `docs/focus-report-design.html`。数据在 `~/Library/Application Support/Juggle/state.json`，不联网；旧格式第一次打开会升级，原样留在旁边的 `state-before-sync.json`。
+
+## 许可证
+
+Copyright 2026 AdolphKevin
+
+采用 [Apache License 2.0](LICENSE)：可以自由使用、修改和分发，商用也可以；再分发时要附上许可证、保留版权声明，并注明改过哪些文件。
