@@ -1,4 +1,5 @@
 import Foundation
+import JuggleCore
 import JuggleHooks
 import JuggleText
 
@@ -27,6 +28,9 @@ Agent 在这两个时刻调用：
   juggle take    编号                  领取一个，一个只能领一次
   juggle suggest 编号 "子任务名"        建议加一个子任务，由人决定要不要
 
+用户想让你分析他的专注情况时（只读，里面有他所有任务的名字）：
+  juggle report  [--from 2026-12-01] [--to 2026-12-31]   JSON，不给日期就是到今天为止的 7 天（不是本周）
+
 打开 Juggle 里交给 Agent 的对话，在哪个终端里跑都行：
   juggle start   [编号]                不给编号就打开刚刚交出去的那个
 
@@ -53,6 +57,9 @@ Pick up work from inside a conversation (only what the user has left for an agen
   juggle tasks   [--dir DIR]           subtasks available in this project; defaults to the current directory
   juggle take    CODE                  take one; each can be taken only once
   juggle suggest CODE "SUBTASK"        suggest another subtask; the user decides whether to add it
+
+When the user asks you to analyze their focus time (read-only; contains the names of all their tasks):
+  juggle report  [--from 2026-12-01] [--to 2026-12-31]   JSON; without dates, the 7 days up to today (not this week)
 
 Open a conversation handed over from Juggle, in any terminal:
   juggle start   [ID]                  without an ID, opens the one handed over just now
@@ -179,6 +186,23 @@ case "suggest":
         do { try Inbox.drop(Knock(kind: .suggested, session: "", agent: who, dir: "", text: String(args[2].prefix(100)), sub: w.id)) } catch { fail(error.localizedDescription) }
         print(forAgent("已作为建议提交，由人决定要不要加入。"))
     }
+case "report":
+    // 写错的参数不能当没看见，否则给的就不是他要的那几天
+    var asked: [String: Date] = [:], rest = Array(args.dropFirst())
+    while !rest.isEmpty {
+        guard ["--from", "--to"].contains(rest[0]) else { fail(forAgent("不认识的参数：{1}", rest[0]) + "\n\n" + usage) }
+        guard rest.count > 1 else { fail(forAgent("{1} 后面要写日期，例如 2026-12-01。", rest[0])) }
+        guard let d = Engine.dayDate(rest[1]), Engine.day(d) == rest[1] else { fail(forAgent("{1} 不是日期，要写成 2026-12-01 这样。", rest[1])) }
+        asked[rest[0]] = d
+        rest.removeFirst(2)
+    }
+    let now = Date(), to = asked["--to"] ?? now, from = asked["--from"] ?? Calendar.current.date(byAdding: .day, value: -6, to: to)!
+    guard Engine.day(from) <= Engine.day(to) else { fail(forAgent("--from 不能晚于 --to。")) }
+    var state = State()
+    do { state = try JSONDecoder().decode(State.self, from: Data(contentsOf: Home.dir.appendingPathComponent("state.json"))) }
+    catch CocoaError.fileReadNoSuchFile {} // 还没用过
+    catch { fail(forAgent("读不了 Juggle 的数据：{1}", error.localizedDescription)) }
+    print(Records(state, from: from, to: to, now: now).json)
 case "said", "stopped", "resumed":
     guard let dir = option("dir"), let session = option("session"), let kind = Knock.Kind(rawValue: args[0]) else { fail(usage) }
     let line = Lineage(as: option("agent"))

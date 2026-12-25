@@ -109,7 +109,7 @@ OWN=(); [[ $1 == langs ]] && OWN=(-toneFocusEnd bowl -toneRestEnd marimba) # 应
 PATH="$DATA/bin:/usr/bin:/bin:/usr/sbin:/sbin" ZDOTDIR=$DATA/zsh CLAUDE_CONFIG_DIR=$DATA/claude CODEX_HOME=$DATA/codex JG_LANG=${JG_LANG:-zh-Hans} JG_PART=$1 JG_TOOL="$DATA/tool" JUGGLE_HOME="$DATA" JG_SHOTS="$SHOTS" .build-selftest/debug/Juggle $OWN &
 PID=$!
 ( sleep 90 >&- 2>&-; echo '超时，卡在：'; sample $PID 1 -mayDie 2>/dev/null | grep -E '^ +[+!:| ]*[0-9]+ ' | head -25 | cut -c1-170; kill $PID 2>/dev/null ) & GUARD=$!
-CODE=0; wait $PID || CODE=$?
+local CODE=0; wait $PID || CODE=$? # 不加 local，后一段会把前一段的失败盖掉
 kill $GUARD 2>/dev/null || true
 return $CODE
 }

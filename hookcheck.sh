@@ -97,6 +97,31 @@ ok "八个同时来领，只有一个领到" "$(cat $T/r* | grep -c 已领取) $
 IN=$SAID JUGGLE_HAND=tok REX_BLOCK=block:1 detached $T/bin/claude -- /usr/bin/env -u JUGGLE_HAND -u REX_BLOCK $Z hook claude
 ok "Agent 没把暗号传给 hook，也能从上级进程找到" "$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("hand"), d.get("block"))' < $(ls $JUGGLE_HOME/inbox/*.json))" "tok block:1"; got >/dev/null
 
+echo "给 Agent 看专注记录"
+cp $JUGGLE_HOME/state.json $T/tasks.json; python3 - $JUGGLE_HOME/state.json <<'P'
+import datetime,json,sys
+at=lambda d,h,m=0:(datetime.datetime.now().replace(hour=h,minute=m,second=0,microsecond=0)-datetime.timedelta(days=d)).timestamp()-978307200
+A,B="A0000000-0000-0000-0000-000000000001","B1000000-0000-0000-0000-000000000001"
+f=lambda n,d,h,mins,**k:dict(id="D%d000000-0000-0000-0000-000000000001"%n,round="C%d000000-0000-0000-0000-000000000001"%n,start=at(d,h),seconds=mins*60,length=1500,**k)
+json.dump({"items":[{"id":A,"name":"官网改版","seenAt":0,"subs":[{"id":B,"name":"首页文案"}]}],
+ "done":[{"item":{"id":"A0000000-0000-0000-0000-000000000009","name":"周报","seenAt":0},"at":at(2,18),"sessions":[]}],
+ "focuses":[f(1,2,9,50,item=A,sub=B),f(2,1,10,25),f(3,9,9,25,item=A)]},open(sys.argv[1],"w"))
+P
+SUM=$(shasum < $JUGGLE_HOME/state.json)
+ago() { date -v-$1d +%Y-%m-%d }
+brief() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["from"],d["to"],[(f.get("task"),f.get("subtask"),f["minutes"]) for f in d["focuses"]],[f["task"] for f in d["finished"]],[(x["date"],x["minutes"],x["pomodoros"]) for x in d["days"]])' }
+ok "不给日期，就是到今天为止的 7 天" "$($Z report | brief)" "$(ago 6) $(ago 0) [('官网改版', '首页文案', 50), (None, None, 25)] ['周报'] [('$(ago 2)', 50, 2), ('$(ago 1)', 25, 1)]"
+ok "可以指定哪几天，两头都算" "$($Z report --from $(ago 9) --to $(ago 2) | brief)" "$(ago 9) $(ago 2) [('官网改版', None, 25), ('官网改版', '首页文案', 50)] ['周报'] [('$(ago 9)', 25, 1), ('$(ago 2)', 50, 2)]"
+ok "只给结束那天，就是到那天为止的 7 天" "$($Z report --to $(ago 9) | brief)" "$(ago 15) $(ago 9) [('官网改版', None, 25)] [] [('$(ago 9)', 25, 1)]"
+ok "一段一行" "$($Z report | grep -c '^{.*"subtask":"首页文案".*}')" "1"
+ok "日期写错会说，不拿别的日子顶替" "$($Z report --from 2026-02-30 2>&1) $($Z report --from 12/1 2>&1) $($Z report --from $(ago 1) --to $(ago 3) 2>&1)" "2026-02-30 不是日期，要写成 2026-12-01 这样。 12/1 不是日期，要写成 2026-12-01 这样。 --from 不能晚于 --to。"
+$Z report --days 30 > $T/o 2>&1; ok "不认识的参数不能当没看见" "$? $(head -1 $T/o) $(grep -c 'juggle report' $T/o)" "1 不认识的参数：--days 1"
+ok "少写了日期，说清是哪一个" "$($Z report --from 2>&1)" "--from 后面要写日期，例如 2026-12-01。"
+ok "只读，不改数据，也不往收件箱里放东西" "$(shasum < $JUGGLE_HOME/state.json) $(ls $JUGGLE_HOME/inbox 2>/dev/null)" "$SUM "
+echo '{乱' > $JUGGLE_HOME/state.json; $Z report > $T/o 2>$T/e; ok "数据读不懂就报错，不说成没有记录" "$? $(cat $T/o) $(grep -c '^读不了 Juggle 的数据' $T/e)" "1  1"
+rm $JUGGLE_HOME/state.json; ok "还没用过，给空的" "$($Z report | brief)" "$(ago 6) $(ago 0) [] [] []"
+mv $T/tasks.json $JUGGLE_HOME/state.json
+
 echo "在终端里打开对话"
 W=$(cd $T && pwd -P)/proj; mkdir -p $W $JUGGLE_HOME/launch $T/fake $T/zsh; git -C $W init -q; git -C $W -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
 for a in claude codex; do printf '#!/bin/sh\npwd; echo "$JUGGLE_HAND"; printf "%%s|" "$@"\n' > $T/fake/$a; chmod +x $T/fake/$a; done
@@ -167,6 +192,7 @@ speak() { echo $1 > $JUGGLE_HOME/language }
 speak en; ok "英语" "$(detached $Z tasks --dir /w/none)" "No subtasks are waiting to be picked up in this project."
 ok "接入说明也是英语，里面提到的字和 check 显示的一样" "$($Z guide | head -1) $($Z guide | grep -c '"registered"\|"said" and "stopped"') $(detached $Z check claude | grep -c 'registered\|said:\|stopped:')" "# Connect Juggle to yourself 3 3"
 ok "英语说明里没有漏下的中文" "$($Z guide | perl -CSD -ne 'print if /\p{Han}/')$($Z | perl -CSD -ne 'print if /\p{Han}/')" ""
+ok "专注记录的字段说明也是英语" "$($Z report | sed -n '/^"about"/,/^],/p' | perl -CSD -ne 'print if /\p{Han}/')$($Z report | grep -c 'mayHaveForgotten: ')" "1"
 speak ja; ok "给人看的用他的语言" "$($Z start 2>&1 </dev/null)" "開くのを待っているチャットはありません。すでに開いたか、取り下げられた可能性があります。"
 ok "给 Agent 看的，中文以外都用英语" "$(detached $Z tasks --dir /w/none)" "No subtasks are waiting to be picked up in this project."
 ok "领取时，交代的话是他的语言" "$(detached $Z take b100 --session j1 | sed -n 2p)" "このサブタスクを完了してください：整理清单"; got >/dev/null; rm -rf $JUGGLE_HOME/claims

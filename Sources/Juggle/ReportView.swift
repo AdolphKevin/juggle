@@ -551,11 +551,6 @@ private struct ReportWhere: View {
             if order.count > max + 1 {
                 Button(all ? L("收起") : L("全部列出来")) { all.toggle() }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Look.dim).padding(.top, 8).probe("where.all")
             }
-            if !r.done.isEmpty {
-                let text = L("完成了 {1} 个任务：{2}", r.done.count, r.done.map(\.item.name).joined(separator: L("、")))
-                Rectangle().fill(Look.line).frame(height: 1).padding(.vertical, 12)
-                Text(text).lineLimit(3).fixedSize(horizontal: false, vertical: true).help(text).probe("report.done")
-            }
         }
         .padding(.horizontal, 20).padding(.vertical, 18)
         .frame(maxWidth: .infinity, alignment: .leading)

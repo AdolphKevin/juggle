@@ -59,8 +59,6 @@ public struct Report: Equatable {
     public var days: [DayReport]
     /// 里面出现过的任务，做完的也在
     public var items: [UUID: Item]
-    /// 这几天完成的，最近的在前
-    public var done: [Done]
 
     public var total: TimeInterval { days.reduce(0) { $0 + $1.total } }
     public var loose: TimeInterval { days.reduce(0) { $0 + $1.loose } }
@@ -111,7 +109,7 @@ public extension Engine {
         for t in Self.toms(all) {
             if let i = out.lastIndex(where: { $0.day <= t.start }), t.start < dawns[i + 1] { out[i].fulls += Int((t.seconds + 0.5) / max(1, t.length)) }
         }
-        return Report(days: out, items: items, done: state.done.filter { $0.at >= dawns[0] && $0.at < dawns[count] }.sorted { $0.at > $1.at })
+        return Report(days: out, items: items)
     }
 
     /// 紧挨着的前几天。还没过完的，也只算到同一时刻。之前没有完整记录就没有

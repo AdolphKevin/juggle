@@ -61,7 +61,6 @@ button.row { width: 100%; padding: 0; background: none; border-radius: 6px; text
 .row.gray i { background: var(--gray); } .row.gray > span:first-child { color: var(--dim); }
 .row > span:last-child { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .more { background: none; color: var(--dim); font-size: 12px; padding: 8px 0 0; }
-.fin { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
 
 /* 几点在做什么 */
 .track { position: relative; align-self: stretch; }
@@ -422,8 +421,6 @@ function about(node, days, item) {
   show(node, item, `${who}一共 ${span(did.reduce((n, d) => n + d.tasks.get(item), 0))}`, subs.size === 1 && subs.has('') ? [] : [...subs].map(([id, ms]) => [id ? subOf(item, id) : '没分到子任务', span(ms)]), when);
 }
 
-const finished = (r) => (r.done.length ? [el('p', 'fin', `完成了 ${r.done.length} 个任务：${r.done.map((d) => nameOf(d.item)).join('、')}`)] : []);
-
 /// 花在哪：按时间从多到少，越长越久
 function where(r, color = () => '') { // 每周里横条用任务自己的颜色，和日历上对得上
   const order = [...r.tasks].filter(([, ms]) => ms >= MIN).sort((a, b) => b[1] - a[1]), max = 6;
@@ -434,7 +431,6 @@ function where(r, color = () => '') { // 每周里横条用任务自己的颜色
   if (rest.length) c.append(row(`其余 ${rest.length} 个任务`, others, 'gray', () => { all = true; render(); }));
   if (r.loose >= MIN) c.append(row('没记到任务上', r.loose, 'gray'));
   if (order.length > max + 1) { const b = el('button', 'more', all ? '收起' : '全部列出来'); b.onclick = () => { all = !all; render(); }; c.append(b); }
-  c.append(...finished(r));
   return c;
 }
 

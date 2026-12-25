@@ -75,10 +75,10 @@ public enum Guide {
         - --headless：带着哪些参数时是跑完就退出的一次性调用，写任意一个就算的那种，例如 ["-p","--print"]。
         - 都是 JSON 数组，一项一个参数，不经过 shell。做不到的那项不写。claude 和 codex 只写名字就行。
 
-        ## 4. 让用户能叫你来取任务
+        ## 4. 让用户能叫你来取任务、分析专注记录
 
-        把下面这段写进你的 skill 或单独的规则文件，对所有项目生效；没有这种机制，才加到你的全局说明文件末尾。已经有了就不要重复加。
-        除了 claude 和 codex，take 要加上 --agent 名字 --session 对话编号。你拿不到自己的对话编号，就跳过这一步，并告诉用户这一项用不了。
+        把下面这段写进你的 skill 或单独的规则文件，对所有项目生效；没有这种机制，才加到你的全局说明文件末尾。已经有这一段，就换成下面的，不要重复加。
+        除了 claude 和 codex，take 要加上 --agent 名字 --session 对话编号。你拿不到自己的对话编号，就只写 report 那部分，并告诉用户取任务这一项用不了。
 
         \(indented(takeChinese))
 
@@ -120,6 +120,15 @@ public enum Guide {
         "$J" suggest 编号 "子任务名"     # 发现还有该做的，提个建议，由用户决定
 
     一次只领一个。做完就停下来等用户验收，不要自己接着领下一个。
+
+    用户问起自己的时间花在哪、专注得怎么样时，执行：
+
+        J="$HOME/Library/Application Support/Juggle/bin/juggle"
+        "$J" report                    # 到今天为止 7 天的专注记录，JSON，只读
+        "$J" report --from 2026-12-01 --to 2026-12-31
+
+    用户说“这周”，就用 --from 写上这周一的日期；不给日期的 7 天会带上上周的几天。
+    里面有用户所有任务的名字，只在用户问起时读，不要写进代码、提交，也不要发到别处。
     """
 
     // MARK: 英语
@@ -183,10 +192,10 @@ public enum Guide {
         - --headless: arguments that mean a one-off run that exits when done. Any one of them counts, for example ["-p","--print"].
         - All are JSON arrays, one argument per item, and do not go through a shell. Leave out any you cannot support. claude and codex only need the name.
 
-        ## 4. Let the user ask you to pick up tasks
+        ## 4. Let the user ask you to pick up tasks and analyze focus time
 
-        Put the text below into a skill or a separate rules file of yours that applies to every project. Only if you have no such mechanism, append it to your global instructions file. Do not add it twice.
-        Except for claude and codex, take needs --agent NAME --session SESSION_ID added. If you cannot get your own session ID, skip this step and tell the user this part is unavailable.
+        Put the text below into a skill or a separate rules file of yours that applies to every project. Only if you have no such mechanism, append it to your global instructions file. If this section is already there, replace it with the text below instead of adding it twice.
+        Except for claude and codex, take needs --agent NAME --session SESSION_ID added. If you cannot get your own session ID, include only the report part and tell the user that picking up tasks is unavailable.
 
         \(indented(takeEnglish))
 
@@ -229,5 +238,14 @@ public enum Guide {
         "$J" suggest CODE "SUBTASK"    # suggest something else that needs doing; the user decides
 
     Take only one at a time. When it is done, stop and wait for the user to review it. Do not take the next one on your own.
+
+    When the user asks where their time went or how their focus has been, run:
+
+        J="$HOME/Library/Application Support/Juggle/bin/juggle"
+        "$J" report                    # focus records for the 7 days up to today, JSON, read-only
+        "$J" report --from 2026-12-01 --to 2026-12-31
+
+    For "this week", pass this Monday's date with --from; the default 7 days include part of last week.
+    It contains the names of all the user's tasks. Read it only when the user asks, and do not put it in code or commits or send it anywhere else.
     """
 }

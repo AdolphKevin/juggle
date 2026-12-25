@@ -32,6 +32,49 @@ func reportChecks() {
         check("任务删了，走完的那一轮也照算，和任务面板上一样", gone.fulls == 1 && e.fullToday(on(0, 14)) == 1)
     }
 
+    scene("给 Agent 的专注记录") {
+        let (e, _, kb, metrics) = fresh()
+        let a = e.addSub(metrics, "整理清单")!
+        e.play(metrics, sub: a, at: on(0, 9)); e.play(metrics, at: on(0, 9, 10)); e.play(kb, at: on(0, 9, 30)); e.play(metrics, at: on(0, 9, 30.5)); e.stop(at: on(0, 9, 40))
+        e.play(kb, at: on(1, 23, 50)); e.stop(at: on(2, 0, 20)); e.removeItem(kb, at: on(2, 10))
+        e.play(metrics, at: on(3, 9))
+        let now = on(3, 9, 5), before = e.state
+        func parse(_ s: State, _ from: Int, _ to: Int, _ now: Date) -> [String: Any] {
+            (try? JSONSerialization.jsonObject(with: Data(Records(s, from: on(from, 12), to: on(to, 12), now: now).json.utf8))) as? [String: Any] ?? [:]
+        }
+        func rows(_ r: [String: Any], _ key: String) -> [[String: Any]] { r[key] as? [[String: Any]] ?? [] }
+        let r = parse(e.state, 0, 3, now), f = rows(r, "focuses"), days = rows(r, "days")
+        let told = f.map { "\($0["task"] ?? "-")/\($0["subtask"] ?? "-")/\($0["minutes"] ?? "-")" }
+        check("每段在哪个任务、哪个子任务，误点的不列", told == ["metrics/整理清单/10", "metrics/-/20", "metrics/-/9.5", "kb-unanswered/-/30", "metrics/-/5"], told)
+        check("起止带时区，读回来是同一刻", (f.first?["start"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) } == on(0, 9))
+        check("跨过零点的算在开始那天，没专注的日子不列", days.map { $0["date"] as? String } == [0, 1, 3].map { Engine.day(on($0, 12)) } && days.map { $0["minutes"] as? Int } == [40, 30, 5], days)
+        let want = [0, 1, 3].map { day(e, $0, now) }.map { [Int($0.total / 60), $0.fulls, $0.switches, Int($0.longest / 60)] }
+        check("每天的几个数和报表里的一样", days.map { d in ["minutes", "pomodoros", "switches", "longest"].map { d[$0] as? Int ?? -1 } } == want, want)
+        let sums = rows(r, "tasks").map { "\($0["task"] ?? "-")/\($0["minutes"] ?? "-")" }, whole = e.report(from: on(0, 0), days: 4, now: now)
+        check("每个任务的合计和报表里“花在哪”一样，零头不丢", sums == ["metrics/44", "kb-unanswered/30"] && whole.tasks.map { Int($0.seconds / 60) } == [44, 30], sums)
+        check("总合计和报表一样，不是每天舍掉零头再加", r["minutes"] as? Int == 75 && Int(whole.total / 60) == 75, r["minutes"] ?? "-")
+        check("只给要的几天的合计", rows(parse(e.state, 1, 1, now), "tasks").map { $0["minutes"] as? Int } == [30])
+        check("只有正在计的那段标着还在走", f.map { $0["running"] as? Bool ?? false } == [false, false, false, false, true])
+        let fin = rows(r, "finished")
+        check("完成了哪些", fin.map { $0["task"] as? String } == ["kb-unanswered"] && fin.first?["taskID"] as? String == String(kb.uuidString.prefix(8)).lowercased())
+        check("只给要的那几天", rows(parse(e.state, 1, 1, now), "focuses").count == 1 && rows(parse(e.state, 1, 1, now), "finished").isEmpty && rows(parse(e.state, 2, 9, now), "focuses").count == 1)
+        check("只读，不动原来的数据", e.state == before)
+        e.stop(at: on(3, 11, 30))
+        check("连着两小时以上，说明可能忘了结束", rows(parse(e.state, 3, 3, on(3, 12)), "focuses").map { $0["mayHaveForgotten"] as? Bool } == [true])
+        e.confirm(day(e, 3, on(3, 12)).days[0].stints[0])
+        check("你说过没忘，就不再说", rows(parse(e.state, 3, 3, on(3, 12)), "focuses").map { $0["mayHaveForgotten"] as? Bool } == [nil])
+        e.deleteTask(metrics, at: on(3, 13))
+        check("删掉的任务，时间还在，名字不给", rows(parse(e.state, 3, 3, on(3, 14)), "focuses").map { "\($0["task"] ?? "-")/\($0["minutes"] ?? "-")" } == ["-/150"])
+        var early = State()
+        early.focusLog = [Engine.day(on(0, 12)): 3600]; early.focusLogUntil = on(0, 20)
+        let old = parse(early, -5, 1, on(1, 9)), first = rows(old, "days").first ?? [:]
+        check("早期只有总数的，不知道的不写成 0", rows(old, "days").count == 1 && first["minutes"] as? Int == 60 && first["onlyTotal"] as? Bool == true && first["pomodoros"] == nil, old)
+        check("只有总数的，合计里算没记到任务上", rows(old, "tasks").count == 1 && rows(old, "tasks")[0]["minutes"] as? Int == 60 && rows(old, "tasks")[0]["task"] == nil)
+        check("从哪天开始有记录，说清楚", old["recordsSince"] as? String == Engine.day(on(0, 12)) && old["from"] as? String == Engine.day(on(-5, 12)))
+        let none = parse(State(), 0, 1, on(1, 9))
+        check("还没用过的，也是能读的 JSON", none["recordsSince"] is NSNull && rows(none, "days").isEmpty && none["focuses"] != nil)
+    }
+
     scene("报表：跨过零点、几天合在一起") {
         let (e, _, kb, metrics) = fresh()
         e.play(kb, at: on(0, 23, 50)); e.play(metrics, at: on(1, 0, 10)); _ = e.tick(now: on(1, 0, 15)); e.stop(at: on(1, 0, 40))
@@ -43,7 +86,6 @@ func reportChecks() {
         check("完成很久的任务，报表里还认得名字", e.report(from: on(0, 0), days: 30, now: on(20, 11)).items[kb]?.name == "kb-unanswered")
         check("已完成那一栏照旧只列最近 7 天", e.doneByDay(on(20, 11)).flatMap(\.items).map(\.item.name) == ["后来的"])
         check("更早完成的，正打开着看才列出来，排在最后", e.doneByDay(on(20, 11), also: kb).flatMap(\.items).map(\.item.name) == ["后来的", "kb-unanswered"])
-        check("完成了哪些，最近的在前", e.report(from: on(0, 0), days: 30, now: on(20, 11)).done.map(\.item.name) == ["后来的", "kb-unanswered"])
     }
 
     scene("报表：和上一个同一时刻比") {

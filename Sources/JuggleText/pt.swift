@@ -93,7 +93,6 @@ let ptTexts: [String: String] = [
     "其余 {1} 个任务": "{1} {1:outra tarefa|outras tarefas}",
     "收起": "Mostrar menos",
     "全部列出来": "Mostrar todas",
-    "完成了 {1} 个任务：{2}": "{1} {1:tarefa concluída|tarefas concluídas}: {2}",
     "、": ", ",
     "整个任务": "Tarefa inteira",
     "今天在这个任务上一共 {1}": "{1} nesta tarefa hoje",

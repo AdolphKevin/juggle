@@ -93,7 +93,6 @@ let esTexts: [String: String] = [
     "其余 {1} 个任务": "Otras {1} tareas",
     "收起": "Mostrar menos",
     "全部列出来": "Mostrar todo",
-    "完成了 {1} 个任务：{2}": "{1} {1:tarea terminada|tareas terminadas}: {2}",
     "、": ", ",
     "整个任务": "Tarea completa",
     "今天在这个任务上一共 {1}": "{1} en esta tarea hoy",
