@@ -164,7 +164,7 @@ private struct Mix {
             for i in wet.indices { let y = line[i % delay], x = wet[i] + 0.5 * y; wet[i] = y - 0.5 * x; line[i % delay] = x }
         }
         var w: [Double] = out.indices.map { out[$0] * (1 - room) + wet[$0] * room }
-        // 以最响的 0.4 秒为准拉到一样响，但不削顶
+        // 以最响的 0.4 秒为准拉到一样响。要盖得过耳机里的音乐，所以推得很满，冒尖的地方由 limit 压住
         let step = Int(0.1 * Self.rate)
         var power: [Double] = []
         for s in stride(from: 0, to: w.count - step, by: step) {
@@ -174,13 +174,30 @@ private struct Mix {
         }
         var loudest = 1e-9
         for i in 0..<power.count - 3 { loudest = max(loudest, power[i..<i + 4].reduce(0, +) / 4) }
-        let peak: Double = w.map { abs($0) }.max() ?? 1
-        let g: Double = min(0.95 / peak, 0.24 / loudest.squareRoot())
+        let g: Double = 0.76 / loudest.squareRoot()
         let last = w.lastIndex { abs($0 * g) > 0.004 } ?? 0
         let cap = Int(7 * Self.rate) // 再长就只剩听不见的尾巴了，慢慢收掉
-        w = w.prefix(min(last + 1, cap)).map { $0 * g }
+        w = limit(w.prefix(min(last + 1, cap)).map { $0 * g })
         let fade = min(w.count, Int((last >= cap ? 1.5 : 0.25) * Self.rate))
         for i in 0..<fade { w[w.count - 1 - i] *= Double(i) / Double(fade) }
         return w
+    }
+
+    /// 冒尖的地方提前把音量收小，过后慢慢放回来。直接削平会发破
+    private func limit(_ w: [Double]) -> [Double] {
+        let top = 0.95, size = Int(0.01 * Self.rate), blocks = (w.count + size - 1) / size
+        // 每 10 毫秒一段，这一段最多能放多大
+        let room: [Double] = (0..<blocks).map { b in
+            var peak = top
+            for i in b * size..<min(w.count, (b + 1) * size) { peak = max(peak, abs(w[i])) }
+            return top / peak
+        }
+        // 段与段的交界取两边较小的，中间连直线，就哪里都不会超
+        var edge = (0...blocks).map { min(room[max(0, $0 - 1)], room[min(blocks - 1, $0)]) }
+        for b in 1...blocks { edge[b] = min(edge[b], edge[b - 1] * 1.06) }
+        return w.indices.map { i in
+            let b = i / size, x = Double(i % size) / Double(size)
+            return w[i] * (edge[b] + (edge[b + 1] - edge[b]) * x)
+        }
     }
 }

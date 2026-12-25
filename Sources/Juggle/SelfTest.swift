@@ -349,9 +349,10 @@ enum SelfTest {
         check("休息结束单独选鸟鸣", Chime.choice(.restEnd) == "birds" && Chime.choice(.focusEnd) == "harp" && Chime.playing !== last, Chime.choice(.restEnd))
         let mine = FileManager.default.temporaryDirectory.appendingPathComponent("我的铃声.wav")
         try! Tone.doorbell.wav(.focusEnd).write(to: mine)
+        let length = NSSound(contentsOf: mine, byReference: false)!.duration
         try? Chime.use(mine, .focusEnd); try? FileManager.default.removeItem(at: mine); await pause(0.2)
         last = Chime.playing; Chime.play(.focusEnd)
-        check("用自己的音频，原文件删了也能响", Chime.choice(.focusEnd) == "file" && Chime.playing !== last && abs((Chime.playing?.duration ?? 0) - 4.2) < 0.5, "\(Chime.playing?.duration ?? 0)")
+        check("用自己的音频，原文件删了也能响", Chime.choice(.focusEnd) == "file" && Chime.playing !== last && length > 1 && abs((Chime.playing?.duration ?? 0) - length) < 0.1, "\(Chime.playing?.duration ?? 0)，应为 \(length)")
         let bad = FileManager.default.temporaryDirectory.appendingPathComponent("坏的.mp3")
         try! Data("不是音频".utf8).write(to: bad)
         var refused = false; do { try Chime.use(bad, .focusEnd) } catch { refused = true }
