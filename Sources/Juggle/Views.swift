@@ -175,7 +175,7 @@ struct ClockPanelView: View {
                 .font(.system(size: 12)).padding(.horizontal, 18).padding(.vertical, 6)
             }
             if !focusing { HStack(spacing: 10) {
-                Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).frame(width: BallButton.slot)
+                Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).frame(width: BallButton.slot).accessibilityHidden(true)
                 TextField("添加任务，回车保存", text: $newItem)
                     .textFieldStyle(.plain).font(.system(size: 13))
                     .onSubmit {
@@ -335,7 +335,7 @@ struct StateLine: View {
                 Button { model.reveal(talk) } label: {
                     HStack(spacing: 5) {
                         Text(state.words(talk)).underline(hovering)
-                        Image(systemName: "arrow.up.forward").font(.system(size: 9, weight: .semibold))
+                        Image(systemName: "arrow.up.forward").font(.system(size: 9, weight: .semibold)).accessibilityHidden(true)
                     }
                     .contentShape(Rectangle())
                 }

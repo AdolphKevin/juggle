@@ -90,7 +90,7 @@ struct TaskDetail: View {
 
     private func planRow(_ icon: String, _ title: String, @ViewBuilder _ content: () -> some View) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: icon).frame(width: 18)
+            Image(systemName: icon).frame(width: 18).accessibilityHidden(true)
             Text(title)
             Spacer(minLength: 8)
             content()

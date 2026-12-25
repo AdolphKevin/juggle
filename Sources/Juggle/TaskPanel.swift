@@ -79,7 +79,7 @@ struct TaskPanelView: View {
                     if x != .settings, x != .report, !items(x).contains(where: { $0.id == picked }) { picked = nil }
                 } label: {
                     HStack(spacing: 10) {
-                        Image(systemName: x.icon.name).foregroundStyle(x.icon.color).frame(width: 18)
+                        Image(systemName: x.icon.name).foregroundStyle(x.icon.color).frame(width: 18).accessibilityHidden(true)
                         Text(x.rawValue)
                         Spacer(minLength: 4)
                         if x != .settings, x != .report {
@@ -193,7 +193,7 @@ struct TaskPanelView: View {
     private func empty(_ text: String, _ hint: String) -> some View {
         VStack(spacing: 6) {
             Image(systemName: section.icon.name).font(.system(size: 24)).foregroundStyle(section.icon.color)
-                .frame(width: 60, height: 60).background(section.icon.color.opacity(0.10), in: Circle()).padding(.bottom, 8)
+                .frame(width: 60, height: 60).background(section.icon.color.opacity(0.10), in: Circle()).padding(.bottom, 8).accessibilityHidden(true)
             Text(text).font(.system(size: 15, weight: .medium))
             Text(hint).font(.system(size: 12)).foregroundStyle(Look.dim)
         }

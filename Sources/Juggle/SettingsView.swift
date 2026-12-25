@@ -76,7 +76,7 @@ struct SettingsView: View {
 
     private func row(_ icon: String, _ title: String, @ViewBuilder _ content: () -> some View) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: icon).foregroundStyle(Look.dim).frame(width: 20)
+            Image(systemName: icon).foregroundStyle(Look.dim).frame(width: 20).accessibilityHidden(true) // 旁边有字，旁白不用再念图标的英文名
             Text(title).lineLimit(1).fixedSize()
             Spacer(minLength: 8)
             content()
@@ -124,7 +124,7 @@ struct SettingsView: View {
         let on = theme == t.rawValue
         return Button { theme = t.rawValue; t.apply() } label: {
             HStack(spacing: 7) {
-                Image(systemName: t.icon).foregroundStyle(on ? Look.red : Look.dim)
+                Image(systemName: t.icon).foregroundStyle(on ? Look.red : Look.dim).accessibilityHidden(true)
                 Text(t.rawValue).lineLimit(1)
             }
             .frame(maxWidth: .infinity).frame(height: 40)
