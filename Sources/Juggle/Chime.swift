@@ -1,6 +1,7 @@
 import AppKit
 import JuggleHooks
 import JuggleSound
+import JuggleText
 
 /// 到点和休息结束时响什么。每个时刻各选各的，可以是内置音色，也可以是自己的音频。
 enum Chime {
@@ -66,5 +67,5 @@ enum Chime {
         choose(fileChoice, m)
     }
 
-    struct Unplayable: LocalizedError { var errorDescription: String? { "这个文件播放不了，换一个试试" } }
+    struct Unplayable: LocalizedError { var errorDescription: String? { L("这个文件播放不了，换一个试试") } }
 }

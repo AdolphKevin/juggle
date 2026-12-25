@@ -1,6 +1,7 @@
 import AppKit
 import JuggleCore
 import JuggleHooks
+import JuggleText
 
 /// 界面和规则之间的一层：转发动作、每秒走时、存盘。
 final class AppModel: ObservableObject {
@@ -23,7 +24,7 @@ final class AppModel: ObservableObject {
     /// 没开着的时候时间到了，开起来再补上提醒
     private var missed: EngineEvent?
     /// 只要开着就别给它降速，否则菜单栏的时间会停住不走
-    private let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "菜单栏计时")
+    private let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Menu bar timer")
     private let titleQueue = DispatchQueue(label: "juggle.titles", qos: .utility)
     private let launchQueue = DispatchQueue(label: "juggle.launch", qos: .userInitiated)
     private var nextTitleCheck = Date.distantPast
@@ -157,7 +158,7 @@ final class AppModel: ObservableObject {
             do {
                 let launch = Launch(agent: agent, dir: dir, prompt: prompt, hand: token, worktree: tree)
                 if case .copied = try Launcher.start(launch, id: token, name: sub.name.shortName, near: near) {
-                    DispatchQueue.main.async { self?.notice = "命令已经复制好，粘贴到任意终端里执行，对话就会打开。" }
+                    DispatchQueue.main.async { self?.notice = L("命令已经复制好，粘贴到任意终端里执行，对话就会打开。") }
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -191,7 +192,7 @@ final class AppModel: ObservableObject {
         launchQueue.async { [weak self] in
             var text: String?
             do {
-                if case .copied = try Launcher.reveal(talk) { text = "不知道这个对话开在哪个窗口。继续它的命令已经复制好，粘贴到终端就能用；原来的窗口还开着的话，请直接回那里。" }
+                if case .copied = try Launcher.reveal(talk) { text = L("不知道这个对话开在哪个窗口。继续它的命令已经复制好，粘贴到终端就能用；原来的窗口还开着的话，请直接回那里。") }
             } catch { text = (error as? Launcher.Problem)?.message ?? error.localizedDescription }
             if let text { DispatchQueue.main.async { self?.notice = text } }
         }
@@ -224,11 +225,11 @@ final class AppModel: ObservableObject {
 
     static func span(_ t: TimeInterval) -> String {
         let m = Int(t / 60)
-        return m < 60 ? "\(m) 分钟" : m % 60 == 0 ? "\(m / 60) 小时" : "\(m / 60) 小时 \(m % 60) 分"
+        return m < 60 ? L("{1} 分钟", m) : m % 60 == 0 ? L("{1} 小时", m / 60) : L("{1} 小时 {2} 分", m / 60, m % 60)
     }
 
     /// 专注时到点的提醒先不弹，只在这里露一下
-    var barTitle: String { phaseTitle + (engine.heldReminders(now) > 0 ? " · 有提醒" : "") }
+    var barTitle: String { phaseTitle + (engine.heldReminders(now) > 0 ? " · " + L("有提醒") : "") }
 
     private var phaseTitle: String {
         switch state.phase {
@@ -237,12 +238,12 @@ final class AppModel: ObservableObject {
             if let i = state.insertion {
                 return "\(m)  \(i.clipped(14))" + (engine.main.map { " ↩ \($0.name.clipped(14))" } ?? "")
             }
-            return "\(m)  \(engine.mainSub?.name.clipped(engine.tail == nil ? String.widthLimit : 14) ?? engine.main?.name.clipped(engine.tail == nil ? String.widthLimit : 14) ?? "选择任务")" + tailText
+            return "\(m)  \(engine.mainSub?.name.clipped(engine.tail == nil ? String.widthLimit : 14) ?? engine.main?.name.clipped(engine.tail == nil ? String.widthLimit : 14) ?? L("选择任务"))" + tailText
         case .overtime:
-            return "时间到 +\(timeOver)  " + (state.insertion ?? engine.main?.name ?? "").clipped(14) + (state.insertion == nil ? tailText : "")
-        case .resting: return "休息 \(timeLeft)"
-        case .ready: return "开始 \(engine.next?.name.clipped(String.widthLimit) ?? "")"
-        case .between: return state.items.isEmpty ? "Juggle" : "选择任务"
+            return L("时间到") + " +\(timeOver)  " + (state.insertion ?? engine.main?.name ?? "").clipped(14) + (state.insertion == nil ? tailText : "")
+        case .resting: return L("休息 {1}", timeLeft)
+        case .ready: return L("开始 {1}", engine.next?.name.clipped(String.widthLimit) ?? "")
+        case .between: return state.items.isEmpty ? "Juggle" : L("选择任务")
         }
     }
 

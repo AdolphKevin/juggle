@@ -94,10 +94,10 @@ struct Says: ViewModifier {
 }
 
 extension View {
-    /// 图标的说明盖在原来的字上，不重新排版，图标不会从鼠标底下跑掉
+    /// 图标的说明盖在原来的字上，不重新排版，图标不会从鼠标底下跑掉。有的语言写得长，缩小一点也不压到图标
     func explained(by hint: String?, alignment: Alignment = .topLeading) -> some View {
-        opacity(hint == nil ? 1 : 0).overlay(alignment: alignment) {
-            if let hint { Text(hint).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).fixedSize() }
+        opacity(hint == nil ? 1 : 0).frame(maxWidth: .infinity, alignment: .leading).overlay(alignment: alignment) {
+            if let hint { Text(hint).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75) }
         }
     }
 }

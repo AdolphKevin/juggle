@@ -1,4 +1,5 @@
 import Foundation
+import JuggleText
 
 /// 进行中的一件事：已经动手、还没结束。只有名字，没有状态。
 public struct Item: Codable, Identifiable, Equatable {
@@ -404,17 +405,10 @@ public final class Engine {
             .sorted { $0.key > $1.key }
             .map { day, items in
                 let ago = cal.dateComponents([.day], from: day, to: today).day!
-                return DoneDay(id: day, title: ago <= 0 ? "今天" : ago == 1 ? "昨天" : Self.dayTitle.string(from: day),
+                return DoneDay(id: day, title: ago <= 0 ? L("今天") : ago == 1 ? L("昨天") : Dates.full(day),
                                items: items.sorted { $0.at > $1.at })
             }
     }
-
-    private static let dayTitle: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "zh_CN")
-        f.dateFormat = "M月d日 EEE"
-        return f
-    }()
 
     /// 还没完，放回进行中
     public func reopen(_ id: UUID, at now: Date = Date()) {

@@ -20,7 +20,7 @@ quiet() {
   echo "一直有人在用电脑，用键盘的两段没有跑"; return 3
 }
 
-# 五段互不依赖，各用一份数据。agents、timeup、report 不用键盘，其余两段会激活窗口
+# 各段互不依赖，各用一份数据。agents、timeup、report、langs 不用键盘，其余两段会激活窗口
 part() {
 DATA=$(mktemp -d)
 python3 - "$DATA/state.json" $1 <<'P'
@@ -35,7 +35,7 @@ json.dump({
     {"id": ids[2], "name": "metrics", "note": "只差整理上线说明", "seenAt": 9}],
   "later": [], "phase": "running", "mainID": ids[1], "clockIndex": 12, "mainsThisClock": [ids[1]],
   "start": now - 480, "end": now + (6 if quick else 17*60 - 2), "workMinutes": 25, "restMinutes": 0.1 if quick else 5}, open(sys.argv[1], "w"))
-if sys.argv[2] in ("report", "reportnew"):  # 上上周到今天的专注记录。上周的是写死的，界面上该是几就是几
+if sys.argv[2] in ("report", "reportnew", "langs"):  # 上上周到今天的专注记录。上周的是写死的，界面上该是几就是几
   uid = lambda: str(uuid.uuid4()).upper()
   today = datetime.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
   monday = today - datetime.timedelta(days=today.weekday())
@@ -54,7 +54,7 @@ if sys.argv[2] in ("report", "reportnew"):  # 上上周到今天的专注记录�
       if s: f["sub"] = sub(n, s)
       focuses.append(f); t += minutes * 60; total += minutes
   day = lambda weeks, i: monday + datetime.timedelta(days=i - 7 * weeks)
-  if sys.argv[2] == "report":
+  if sys.argv[2] in ("report", "langs"):
     rnd = random.Random(7)
     for back in range(45, 14 + today.weekday(), -1):  # 更早的随便填，给 30 天那张图用
       d = today - datetime.timedelta(days=back)
@@ -86,6 +86,11 @@ if sys.argv[2] in ("report", "reportnew"):  # 上上周到今天的专注记录�
   json.dump({"items": [items[n] for n in names], "later": [], "done": done, "phase": "running", "mainID": items["官网改版"]["id"], "mainSubID": sub("官网改版", "首页文案"), "round": uid(), "segment": uid(), "roundLength": 1500,
     "start": begin, "end": now + 1020, "countingFrom": begin, "aliveAt": now, "mainsThisClock": [items["官网改版"]["id"]], "focuses": focuses, "laps": laps,
     "focusLog": {(today - datetime.timedelta(days=40)).strftime("%Y-%m-%d"): 9000} if sys.argv[2] == "report" else {}, "workMinutes": 25, "restMinutes": 5}, open(sys.argv[1], "w"))
+  if sys.argv[2] == "langs":  # 任务名换成英语，界面上剩下的汉字就都是漏翻的
+    text = open(sys.argv[1]).read()
+    for zh, en in {"官网改版": "Website", "旧官网下线": "Old website", "登录页报错": "Login error", "用户访谈整理": "Interview notes", "周报": "Weekly report", "数据看板": "Dashboard", "发版清单": "Release list", "读论文": "Read paper",
+                   "招聘面试": "Hiring", "搭建监控": "Monitoring", "老接口下线": "Retire old API", "报销": "Expenses", "首页文案": "Homepage copy", "配图": "Pictures", "对口径": "Definitions", "画图": "Charts"}.items(): text = text.replace(json.dumps(zh), json.dumps(en))
+    open(sys.argv[1], "w").write(text)
 P
 mkdir -p $DATA/claude $DATA/codex $DATA/bin $DATA/zsh # 只看这里有没有接过，不看真的配置
 # 冒充 claude：记下参数，再像真的那样报到。PATH 里只有它，找不到真的 claude
@@ -100,19 +105,29 @@ cat > $DATA/tool <<P
 (while kill -0 \$\$ 2>/dev/null; do sleep 0.01; done; exec /usr/bin/env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID "$PWD/.build-selftest/debug/juggle-cli" "\$@") <&0 &
 P
 chmod +x $DATA/tool $DATA/bin/claude; echo "PATH=$DATA/bin:/usr/bin:/bin" > $DATA/zsh/.zshrc
-PATH="$DATA/bin:/usr/bin:/bin:/usr/sbin:/sbin" ZDOTDIR=$DATA/zsh CLAUDE_CONFIG_DIR=$DATA/claude CODEX_HOME=$DATA/codex JG_PART=$1 JG_TOOL="$DATA/tool" JUGGLE_HOME="$DATA" JG_SHOTS="$SHOTS" .build-selftest/debug/Juggle &
+OWN=(); [[ $1 == langs ]] && OWN=(-toneFocusEnd bowl -toneRestEnd marimba) # 应用的设置是几段共用的，另一段会换提示音；写在命令后面的只管自己
+PATH="$DATA/bin:/usr/bin:/bin:/usr/sbin:/sbin" ZDOTDIR=$DATA/zsh CLAUDE_CONFIG_DIR=$DATA/claude CODEX_HOME=$DATA/codex JG_LANG=${JG_LANG:-zh-Hans} JG_PART=$1 JG_TOOL="$DATA/tool" JUGGLE_HOME="$DATA" JG_SHOTS="$SHOTS" .build-selftest/debug/Juggle $OWN &
 PID=$!
-( sleep 60 >&- 2>&-; echo '超时，卡在：'; sample $PID 1 -mayDie 2>/dev/null | grep -E '^ +[+!:| ]*[0-9]+ ' | head -25 | cut -c1-170; kill $PID 2>/dev/null ) & GUARD=$!
+( sleep 90 >&- 2>&-; echo '超时，卡在：'; sample $PID 1 -mayDie 2>/dev/null | grep -E '^ +[+!:| ]*[0-9]+ ' | head -25 | cut -c1-170; kill $PID 2>/dev/null ) & GUARD=$!
 CODE=0; wait $PID || CODE=$?
 kill $GUARD 2>/dev/null || true
 return $CODE
 }
 [[ $2 == main || $2 == panel ]] && { quiet && part $2; exit $?; }
+# 每种语言把主要的几页走一遍，分五份同时跑
+langs() {
+  local G=$(mktemp) LANGS=() bad=0
+  for l in en,es fr,de pt-BR,ja ko,zh-Hant zh-Hans; do JG_LANGS=$l part langs > $G.$l 2>&1 & LANGS+=($!); done
+  for p in $LANGS; do wait $p || bad=1; done
+  cat $G.*; return $bad
+}
+[[ $2 == langs && -z $JG_LANGS ]] && { langs; exit $?; }
 [[ -n "$2" ]] && { part $2; exit $?; } # 只跑一段：./selftest.sh 截图目录 timeup
-A=$(mktemp); B=$(mktemp); C=$(mktemp); D=$(mktemp); E=$(mktemp); CODE=0
+A=$(mktemp); B=$(mktemp); C=$(mktemp); D=$(mktemp); E=$(mktemp); G=$(mktemp); CODE=0
 part agents > $B 2>&1 & P2=$!
 part timeup > $C 2>&1 & P3=$!
 part report > $E 2>&1 & P4=$!
+langs > $G 2>&1 & P5=$!
 # 这两段都要激活窗口，一段接一段，不然互相抢键盘
 quiet || CODE=3
 if [[ $CODE == 0 ]]; then
@@ -122,4 +137,5 @@ fi
 wait $P2 || CODE=1; cat $B
 wait $P3 || CODE=1; cat $C
 wait $P4 || CODE=1; cat $E
+wait $P5 || CODE=1; cat $G
 exit $CODE

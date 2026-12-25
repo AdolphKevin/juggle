@@ -1,5 +1,8 @@
 import Foundation
 import JuggleSound
+import JuggleText
+
+Lang.current = .hans
 
 // 逐个合成提示音，检查响度、时长和杂音。传一个目录就把 WAV 写进去
 var failed = 0

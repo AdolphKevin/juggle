@@ -1,4 +1,5 @@
 import Foundation
+import JuggleText
 
 /// 一个接进来的 Agent。怎么开对话、怎么接着聊由它自己登记，Juggle 不用认识它，也不碰它的配置
 public struct Connection: Codable, Identifiable, Equatable {
@@ -61,9 +62,9 @@ public struct Connection: Codable, Identifiable, Equatable {
     }
 
     public func save() throws {
-        guard Self.isID(id) else { throw Problem(message: "名字只能用小写字母、数字和连字符，请用你在终端里的命令名。") }
-        if let start, !start.contains(where: { $0.contains("{prompt}") }) { throw Problem(message: "--start 里要有 {prompt}，会换成交代给你的话。") }
-        if let resume, !resume.contains(where: { $0.contains("{session}") }) { throw Problem(message: "--resume 里要有 {session}，会换成对话编号。") }
+        guard Self.isID(id) else { throw Problem(message: forAgent("名字只能用小写字母、数字和连字符，请用你在终端里的命令名。")) }
+        if let start, !start.contains(where: { $0.contains("{prompt}") }) { throw Problem(message: forAgent("--start 里要有 {prompt}，会换成交代给你的话。")) }
+        if let resume, !resume.contains(where: { $0.contains("{session}") }) { throw Problem(message: forAgent("--resume 里要有 {session}，会换成对话编号。")) }
         Self.adoptOld()
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

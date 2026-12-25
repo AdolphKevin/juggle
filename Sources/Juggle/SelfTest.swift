@@ -4,6 +4,7 @@ import Carbon.HIToolbox
 import JuggleCore
 import JuggleHooks
 import JuggleSound
+import JuggleText
 
 /// 在应用内部按真实路径点按钮、敲键盘，并给自己的窗口截图。只编入自检构建。
 @MainActor
@@ -13,8 +14,9 @@ enum SelfTest {
 
     nonisolated static func start(_ d: AppDelegate) {
         setbuf(stdout, nil)
+        Lang.current = ProcessInfo.processInfo.environment["JG_LANG"].flatMap(Lang.init) ?? .hans // 不跟着这台电脑的语言走，下面按中文核对
         let began = Date()
-        func clean() { for k in ["shortcut", "toneFocusEnd", "toneRestEnd", "toneFocusEndFile", "toneRestEndFile", Chime.volumeKey, Theme.key] { UserDefaults.standard.removeObject(forKey: k) } }
+        func clean() { for k in ["shortcut", "toneFocusEnd", "toneRestEnd", "toneFocusEndFile", "toneRestEndFile", Chime.volumeKey, Theme.key, "AppleLanguages"] { UserDefaults.standard.removeObject(forKey: k) } }
         Task { @MainActor in
             await pause(1.2)
             // 两段互不依赖，各用各的数据，可以同时跑
@@ -42,6 +44,8 @@ enum SelfTest {
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "reportnew" { // 只截图：刚用几天的样子
                 d.openTasks(); await pause(0.5); await tap("stat.focus", d.tasksWindow!); shot(d.tasksWindow!, "70-new-day")
                 for x in ["week", "month"] { await tap("report." + x, d.tasksWindow!); shot(d.tasksWindow!, "70-new-" + x) }
+            } else if ProcessInfo.processInfo.environment["JG_PART"] == "langs" {
+                await langs(d)
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "timeup" {
                 await timeUp(d)
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "panel" {
@@ -371,7 +375,7 @@ enum SelfTest {
         check("Esc 取消，不变", !d.hotKey.recording && m.hotKeyLabel == "⌃⌥K")
         d.hotKey.startRecording(); await queueKey(kVK_Space, " ", w, .command)
         let blocked = Shortcut(keyCode: kVK_Space, modifiers: cmdKey, key: "空格").usedBySystem
-        check("系统在用的键会提示换一个", !blocked || (m.hotKeyLabel == "⌃⌥K" && d.hotKey.problem?.contains("系统") == true), "\(blocked) \(m.hotKeyLabel) \(d.hotKey.problem ?? "")")
+        check("系统在用的键会提示换一个", !blocked || (m.hotKeyLabel == "⌃⌥K" && d.hotKey.problem?.text.contains("系统") == true), "\(blocked) \(m.hotKeyLabel) \(d.hotKey.problem?.text ?? "")")
         print("     ⌘空格 被系统占用：\(blocked)")
         shot(w, "23-custom")
         d.hotKey.set(.standard)
@@ -730,6 +734,103 @@ enum SelfTest {
         w.close()
     }
 
+    /// 每种语言把主要的几页走一遍。任务名都是英语，除中文、日语外，界面上还有汉字就是漏翻了
+    static func langs(_ d: AppDelegate) async {
+        let m = d.model
+        m.act { e in
+            func it(_ n: String) -> Item { e.state.items.first { $0.name == n }! }
+            e.claim(dir: "/w/site", to: it("Website").id); e.claim(dir: "/w/dash", to: it("Dashboard").id)
+            e.addSub(it("Website").id, "Fix totals"); e.addSub(it("Website").id, "Export")
+            e.queue(it("Website").id, it("Website").subs.last!.id, dir: "/w/site")
+            e.suggest(it("Website").subs[0].id, "Add a legend", agent: "claude")
+            e.setRepeat(it("Website").id, .week); e.setRemind(it("Website").id, Date().addingTimeInterval(7200))
+            e.setDue(it("Read paper").id, Engine.day(Calendar.current.date(byAdding: .day, value: 3, to: Date())!)); e.addLater("Renew passport")
+        }
+        await knock("UserPromptSubmit", "old", "/w/playground")
+        for _ in 0..<50 where m.engine.main?.name != "playground" { await pause(0.1) } // 几份同时跑时，消息会晚到
+        guard m.engine.main?.name == "playground" else { check("开了对话就有任务", false, m.engine.main?.name ?? "没有"); return }
+        m.act { $0.ignore($0.state.mainID!) }
+        await knock("UserPromptSubmit", "s1", "/w/scratch")
+        await knock("UserPromptSubmit", "d1", "/w/dash")
+        await knock("UserPromptSubmit", "w1", "/w/site")
+        await knock("Stop", "w1", "/w/site", "Two drafts are ready, pick one")
+        _ = cli(["connect", "claude"]); _ = cli(["connect", "gemini", "--title", "Gemini CLI"])
+        d.openTasks(); await pause(0.5)
+        NSApp.accessibilitySetValue(true, forAttribute: .init(rawValue: "AXEnhancedUserInterface")) // 不说有人在读屏，SwiftUI 就不准备这些字
+        guard let w = d.tasksWindow else { check("打开任务面板", false); return }
+        for lang in (ProcessInfo.processInfo.environment["JG_LANGS"] ?? "en").split(separator: ",").compactMap({ Lang(rawValue: String($0)) }) {
+            Lang.current = lang; Speech.tell(); Speech.changed()
+            var seen: Set<String> = [], pages = 0
+            func page(_ win: NSWindow, _ name: String) {
+                let words = said(win); seen.formUnion(words); pages += words.isEmpty ? 0 : 1
+                shot(win, "80-\(lang.rawValue)-\(name)")
+            }
+            w.setContentSize(NSSize(width: 1080, height: 748)); w.orderFrontRegardless(); await pause(0.3)
+            for x in ["now", "plan", "later", "done", "stray"] { await tap("section." + x, w); page(w, x) }
+            for n in ["head.check.scratch", "head.glance.scratch", "head.sort.scratch", "head.play.scratch"] { for _ in 0..<4 { hover(n, w); await pause(0.03) } }
+            page(w, "stray-hover")
+            w.setContentSize(NSSize(width: 1080, height: 1040)); await pause(0.3); await tap("section.settings", w); page(w, "settings")
+            await tap("section.report", w)
+            for x in ["day", "week", "month"] { await tap("report." + x, w); if x == "week" { await tap("report.back", w) }; page(w, "report-" + x) }
+            m.report = ReportPage()
+            w.setContentSize(NSSize(width: lang.isCompact ? 940 : 960, height: 668)); await pause(0.3); await tap("section.now", w)
+            page(w, "small")
+            await tap("section.report", w); await tap("report.week", w); await tap("report.back", w); page(w, "small-report"); m.report = ReportPage(); await tap("section.now", w)
+            await pause(0.4); await tap("hand.Fix totals", w)
+            for _ in 0..<30 where w.attachedSheet == nil { await pause(0.1) }
+            await pause(0.4)
+            if let sheet = w.attachedSheet { page(sheet, "handoff"); w.endSheet(sheet); await pause(0.4) } else { check("弹出交给 Agent", false) }
+            d.showClock(auto: true); await pause(0.4); page(d.clockPanel, "clock")
+            m.act { $0.setLengths(work: 25, rest: 5) }; fastForward(m, 1700); await pause(0.4); page(d.clockPanel, "overtime")
+            seen.insert(m.barTitle)
+            m.act { $0.rest(now: Date()) }; await pause(0.4); page(d.clockPanel, "resting"); seen.insert(m.barTitle)
+            m.act { $0.play($0.state.items.first { $0.name == "Website" }!.id) }
+            let capture = FloatingPanel(CaptureView(model: m, close: {})), at = d.clockPanel.frame // 不走快捷键，免得拿走别人正在用的键盘
+            capture.show(topCenter: CGPoint(x: at.midX, y: at.maxY), in: d.clockPanel.screen!.frame, takeKey: false); await pause(0.3)
+            page(capture, "capture"); capture.orderOut(nil); d.hideClock()
+            seen.formUnion(NSApp.mainMenu!.items.flatMap { $0.submenu!.items.map(\.title) + [$0.submenu!.title] })
+            check("\(lang.name)：读得到 \(pages) 页上的字", pages >= 14 && seen.count > 120, "\(pages) 页 \(seen.count) 句")
+            if !lang.isChinese && lang != .ja {
+                // 语言的名字用它自己的文字写；自己选的提示音是文件名，同时在跑的另一段会放一个进来
+                let own = Set([Tone.Moment.focusEnd, .restEnd].compactMap(Chime.fileName) + ["我的铃声.wav"])
+                let left = seen.subtracting(own).filter { $0 != Lang.hans.name && $0 != Lang.hant.name && $0 != Lang.ja.name && $0.unicodeScalars.contains { $0.properties.isIdeographic } }
+                check("\(lang.name)：没有漏翻的", left.isEmpty, "\(left.sorted())")
+            }
+        }
+        if (ProcessInfo.processInfo.environment["JG_LANGS"] ?? "en").hasPrefix("en") { // 选语言，三份里只有一份测，免得改到同一项设置
+            func now() -> String { "\(Speech.choice?.rawValue ?? "跟随系统") \(Lang.current.rawValue) \(NSApp.mainMenu!.items[1].submenu!.title) \(Home.language?.rawValue ?? "没写")" }
+            Speech.choose(.de)
+            check("选了德语：存下来，菜单和命令行跟着换", now() == "de de Ablage de", now())
+            await pause(0.4); await tap("section.settings", w)
+            check("设置页马上是德语", said(w).contains("App-Sprache"), "\(said(w).sorted().prefix(20))")
+            // 停在设置页上换，下拉框里选中的也要马上换
+            for (lang, bowl) in [(Lang.fr, "Bol chantant"), (.ja, "シンギングボウル"), (.de, "Klangschale")] {
+                Speech.choose(lang); await pause(0.6)
+                let words = said(w), others = ["Klangschale", "Bol chantant", "シンギングボウル"].filter { $0 != bowl && words.contains($0) }
+                check("停在设置页换成\(lang.name)，提示音的名字也换了", words.contains(bowl) && others.isEmpty, "还写着 \(others)")
+            }
+            Speech.choose(.hans)
+            check("再选中文", now() == "zh-Hans zh-Hans 文件 zh-Hans", now())
+            Speech.choose(nil)
+            check("改回跟随系统", Speech.choice == nil && Lang.current == Speech.system && Home.language == Speech.system, now())
+        }
+        w.close()
+    }
+
+    /// 窗口上写着的、旁白会念的字
+    static func said(_ w: NSWindow) -> Set<String> {
+        var out: Set<String> = [], left = 6000
+        func walk(_ x: Any) {
+            left -= 1
+            guard left > 0, let o = x as? NSObject else { return }
+            func get(_ k: String) -> Any? { o.responds(to: Selector((k))) ? o.perform(Selector((k)))?.takeUnretainedValue() : nil }
+            for k in ["accessibilityLabel", "accessibilityTitle", "accessibilityHelp", "accessibilityValue", "accessibilityPlaceholderValue"] { if let s = get(k) as? String, !s.isEmpty { out.insert(s) } }
+            (get("accessibilityChildren") as? [Any])?.forEach(walk)
+        }
+        w.contentView.map(walk)
+        return out
+    }
+
     static func cli(_ args: [String]) -> String {
         let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["JG_TOOL"]!)
@@ -743,7 +844,7 @@ enum SelfTest {
 
     /// 像 Agent 那样执行 hook 命令
     static func knock(_ event: String, _ session: String, _ dir: String, _ reply: String? = nil, log: String? = nil) async {
-        let p = Process()
+        let p = Process(), sent = Date()
         p.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["JG_TOOL"]!)
         p.arguments = ["hook", "claude"]
         let pipe = Pipe()
@@ -755,6 +856,9 @@ enum SelfTest {
         pipe.fileHandleForWriting.write(try! JSONSerialization.data(withJSONObject: body))
         try! pipe.fileHandleForWriting.close()
         await pause(1.4)
+        // 应用每秒收一次。几段同时跑时电脑忙，消息会晚到；本来就该被忽略的，等满就算了
+        func came() -> Bool { (NSApp.delegate as? AppDelegate)?.model.state.talks.contains { $0.id == session && max($0.saidAt ?? .distantPast, $0.stoppedAt ?? .distantPast) >= sent.addingTimeInterval(-1) } ?? false }
+        for _ in 0..<20 where !came() { await pause(0.1) }
     }
 
     /// 专注报表。数据是 selftest.sh 写的，上周那几天写死了，这里的数是照着手算的

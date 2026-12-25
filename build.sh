@@ -10,7 +10,7 @@ cp .build/release/Juggle "$APP/Contents/MacOS/Juggle"
 cp .build/release/juggle-cli "$APP/Contents/Helpers/juggle"
 cp assets/Juggle.icns "$APP/Contents/Resources/Juggle.icns" # 16、32 像素取自 icon-small.svg，其余取自 icon.svg
 codesign --force -s - "$APP/Contents/Helpers/juggle"
-# 只声明中文：系统替应用补的字（取消按钮、菜单、选文件窗口）才不会跟着系统语言变成英文
+# 有译文的语言都要列上：系统替应用补的字（取消按钮、菜单、选文件窗口）才会跟着换，系统设置里也才选得到。和 Lang 里的一致
 cat > "$APP/Contents/Info.plist" <<'P'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -19,8 +19,8 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleName</key><string>Juggle</string>
 <key>CFBundleDisplayName</key><string>Juggle</string>
 <key>CFBundleExecutable</key><string>Juggle</string>
-<key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
-<key>CFBundleLocalizations</key><array><string>zh-Hans</string></array>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>zh-Hant</string><string>en</string><string>ja</string><string>ko</string><string>es</string><string>fr</string><string>de</string><string>pt-BR</string></array>
 <key>CFBundleIconFile</key><string>Juggle</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1</string>

@@ -1,6 +1,7 @@
 import SwiftUI
 import JuggleCore
 import JuggleHooks
+import JuggleText
 
 /// 右边一栏：一个任务的全部
 struct TaskDetail: View {
@@ -30,8 +31,8 @@ struct TaskDetail: View {
                     Spacer(minLength: 0)
                     TaskActions(model: model, item: item, done: done, say: $hint, tag: "head.").padding(.top, -3).padding(.trailing, -6)
                 }
-                if !done { NoteField(model: model, item: item, label: "做到哪了") }
-                else if !item.note.isEmpty { Text("做到：" + item.note).foregroundStyle(Look.dim) }
+                if !done { NoteField(model: model, item: item, label: L("做到哪了")) }
+                else if !item.note.isEmpty { Text(L("做到：{1}", item.note)).foregroundStyle(Look.dim) }
                 if !done { Divider(); plan }
                 Divider()
                 focus
@@ -47,42 +48,42 @@ struct TaskDetail: View {
 
     private var plan: some View {
         VStack(spacing: 4) {
-            planRow("calendar", "日期") {
+            planRow("calendar", L("日期")) {
                 if let due = item.due, let date = Engine.dayDate(due) {
                     DatePicker("", selection: Binding(get: { date }, set: { d in change { $0.setDue(item.id, Engine.day(d)) } }), displayedComponents: .date)
                         .labelsHidden().tint(due <= Engine.day(model.now) ? Look.red : nil)
-                    clear("清掉日期") { $0.setDue(item.id, nil) }
+                    clear(L("清掉日期")) { $0.setDue(item.id, nil) }
                 } else {
-                    Menu("无") {
-                        Button("今天") { due(0) }
-                        Button("明天") { due(1) }
-                        Button("下周一") { due((9 - Calendar.current.component(.weekday, from: Date())) % 7 == 0 ? 7 : (9 - Calendar.current.component(.weekday, from: Date())) % 7) }
+                    Menu(L("无")) {
+                        Button(L("今天")) { due(0) }
+                        Button(L("明天")) { due(1) }
+                        Button(L("下周一")) { due((9 - Calendar.current.component(.weekday, from: Date())) % 7 == 0 ? 7 : (9 - Calendar.current.component(.weekday, from: Date())) % 7) }
                     }
                     .menuStyle(.borderlessButton).fixedSize()
                 }
             }
-            planRow("bell", "提醒") {
+            planRow("bell", L("提醒")) {
                 if let at = item.remind {
                     DatePicker("", selection: Binding(get: { at }, set: { d in model.act { $0.setRemind(item.id, d) } })).labelsHidden()
-                    clear("清掉提醒") { $0.setRemind(item.id, nil) }
+                    clear(L("清掉提醒")) { $0.setRemind(item.id, nil) }
                 } else {
-                    Menu("无") {
-                        Button("1 小时后") { model.act { $0.setRemind(item.id, Date().addingTimeInterval(3600)) } }
-                        if Calendar.current.component(.hour, from: Date()) < 18 { Button("今天 18:00") { remind(0, 18) } }
-                        Button("明天 10:00") { remind(1, 10) }
+                    Menu(L("无")) {
+                        Button(L("1 小时后")) { model.act { $0.setRemind(item.id, Date().addingTimeInterval(3600)) } }
+                        if Calendar.current.component(.hour, from: Date()) < 18 { Button(L("今天") + " 18:00") { remind(0, 18) } }
+                        Button(L("明天") + " 10:00") { remind(1, 10) }
                     }
                     .menuStyle(.borderlessButton).fixedSize()
                 }
             }
-            planRow("arrow.clockwise", "重复") {
+            planRow("arrow.clockwise", L("重复")) {
                 Picker("", selection: Binding(get: { item.repeats }, set: { r in change { $0.setRepeat(item.id, r) } })) {
-                    Text("不重复").tag(Repeat?.none)
+                    Text(L("不重复")).tag(Repeat?.none)
                     ForEach(Repeat.allCases, id: \.self) { Text(Days.title($0)).tag(Repeat?.some($0)) }
                 }
                 .labelsHidden().fixedSize()
             }
             if let r = item.repeats, let d = item.due {
-                Text("完成后自动排到 " + Days.name(Engine.nextDue(d, r, monthDay: item.monthDay, now: model.now), now: model.now))
+                Text(L("完成后自动排到 {1}", Days.name(Engine.nextDue(d, r, monthDay: item.monthDay, now: model.now), now: model.now)))
                     .font(.system(size: 12)).foregroundStyle(Look.dim).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -91,7 +92,7 @@ struct TaskDetail: View {
     private func planRow(_ icon: String, _ title: String, @ViewBuilder _ content: () -> some View) -> some View {
         HStack(spacing: 8) {
             Image(systemName: icon).frame(width: 18).accessibilityHidden(true)
-            Text(title)
+            Text(title).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength: 8)
             content()
         }
@@ -123,9 +124,9 @@ struct TaskDetail: View {
         let full = dials.filter { $0.part >= 1 }.count
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("番茄钟").fontWeight(.semibold)
+                Text(L("番茄钟")).fontWeight(.semibold)
                 Spacer()
-                Text(total < 1 ? "还没专注过" : "\(full) 轮完整，\(AppModel.span(total))").font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim)
+                Text(total < 1 ? L("还没专注过") : L("{1} 轮完整，{2}", full, AppModel.span(total))).font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim)
             }
             if !dials.isEmpty {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 16, maximum: 16), spacing: 4)], alignment: .leading, spacing: 4) {
@@ -133,7 +134,7 @@ struct TaskDetail: View {
                 }
             }
             if inSubs >= 60 {
-                Text("子任务 \(AppModel.span(inSubs))" + (total - inSubs >= 60 ? "，没分到子任务 \(AppModel.span(total - inSubs))" : ""))
+                Text(total - inSubs >= 60 ? L("子任务 {1}，没分到子任务 {2}", AppModel.span(inSubs), AppModel.span(total - inSubs)) : L("子任务 {1}", AppModel.span(inSubs)))
                     .font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim)
             }
         }
@@ -145,9 +146,9 @@ struct TaskDetail: View {
         let real = item.subs.filter { $0.suggestedBy == nil }
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("子任务").fontWeight(.semibold)
+                Text(L("子任务")).fontWeight(.semibold)
                 Spacer()
-                Text(real.isEmpty ? "还没有，拆不拆都行" : "已完成 \(real.filter(\.done).count)/\(real.count)").font(.system(size: 12)).foregroundStyle(Look.dim)
+                Text(real.isEmpty ? L("还没有，拆不拆都行") : L("已完成 {1}/{2}", real.filter(\.done).count, real.count)).font(.system(size: 12)).foregroundStyle(Look.dim)
             }
             .padding(.bottom, 2)
             ForEach(item.subs) { sub in
@@ -155,7 +156,7 @@ struct TaskDetail: View {
                 Divider()
             }
             if !done {
-                TextField("＋ 添加子任务，回车保存", text: $draft)
+                TextField("＋ " + L("添加子任务，回车保存"), text: $draft)
                     .textFieldStyle(.plain).padding(.horizontal, 10).frame(height: 34)
                     .inset()
                     .onSubmit { model.act { $0.addSub(item.id, draft) }; draft = "" }
@@ -200,7 +201,7 @@ struct SubRow: View {
             HStack(spacing: 2) {
                 if !locked { actions(status) }
                 if sub.suggestedBy == nil {
-                    CheckButton(on: sub.done, hint: sub.done ? "放回，接着做" : "完成这个子任务", say: $hint) { act { $0.setSub(item.id, sub.id, done: !sub.done) } }
+                    CheckButton(on: sub.done, hint: sub.done ? L("放回，接着做") : L("完成这个子任务"), say: $hint) { act { $0.setSub(item.id, sub.id, done: !sub.done) } }
                         .disabled(locked).probe("subcheck." + sub.name)
                 }
             }
@@ -211,8 +212,8 @@ struct SubRow: View {
         .onHover { hovering = $0 }
         .contextMenu {
             if !locked {
-                Button("改名") { renaming = true }
-                Button("删除", role: .destructive) { act { $0.removeSub(item.id, sub.id) } }
+                Button(L("改名")) { renaming = true }
+                Button(L("删除"), role: .destructive) { act { $0.removeSub(item.id, sub.id) } }
             }
         }
     }
@@ -235,27 +236,28 @@ struct SubRow: View {
                             .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).foregroundStyle(line.color).onHover { overLine = $0 }
-                    .help("点一下打开对话").probe("subopen." + sub.name)
+                    .help(L("点一下打开对话")).probe("subopen." + sub.name)
                 } else {
                     words.foregroundStyle(line.color).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if dials.isEmpty && line == nil && !locked { Text(sub.done ? "已完成" : "还没开始").foregroundStyle(Look.dim) }
+            if dials.isEmpty && line == nil && !locked { Text(sub.done ? L("已完成〔单个任务〕") : L("还没开始")).foregroundStyle(Look.dim) }
         }
         .font(.system(size: 12))
     }
 
     private func line(_ status: SubStatus) -> (label: String, text: String, color: Color, talk: Talk?)? {
         func who(_ t: Talk) -> String { Launcher.title(t.agent) }
+        func said(_ t: Talk) -> String { t.text.isEmpty ? who(t) : L("{1}：{2}", who(t), t.text) }
         func ago(_ d: Date?) -> String { d.map { AppModel.span(model.now.timeIntervalSince($0)) } ?? "" }
         switch status {
         case .todo, .done: return nil
-        case .suggested(let by): return ("Agent 建议", Launcher.title(by) + "，加入后才算子任务", Look.dim, nil)
-        case .queued(let dir): return ("等 Agent 来取", "目录 " + (dir as NSString).lastPathComponent, Look.dim, nil)
-        case .opening(let agent): return ("正在打开", Launcher.title(agent) + "，它开始后会变成 AI 处理中", Look.dim, nil)
-        case .running(let t): return ("AI 处理中", who(t) + " " + ago(t.saidAt), Look.run, t)
-        case .waiting(let t): return ("等你处理", who(t) + (t.text.isEmpty ? "" : "：" + t.text), Look.wait, t)
-        case .seen(let t): return ("看过了", who(t) + (t.text.isEmpty ? "" : "：" + t.text), Look.dim, t)
+        case .suggested(let by): return (L("Agent 建议"), L("{1}，加入后才算子任务", Launcher.title(by)), Look.dim, nil)
+        case .queued(let dir): return (L("等 Agent 来取"), L("目录 {1}", (dir as NSString).lastPathComponent), Look.dim, nil)
+        case .opening(let agent): return (L("正在打开"), L("{1}，它开始后会变成 AI 处理中", Launcher.title(agent)), Look.dim, nil)
+        case .running(let t): return (L("AI 处理中"), who(t) + " " + ago(t.saidAt), Look.run, t)
+        case .waiting(let t): return (L("等你处理"), said(t), Look.wait, t)
+        case .seen(let t): return (L("看过了〔状态〕"), said(t), Look.dim, t)
         }
     }
 
@@ -265,17 +267,17 @@ struct SubRow: View {
             case .done:
                 EmptyView()
             case .suggested:
-                IconButton(icon: Icon.add, hint: "加入子任务", say: $hint) { act { $0.acceptSub(item.id, sub.id) } }.probe("accept." + sub.name)
-                IconButton(icon: Icon.ignore, hint: "忽略这条建议", say: $hint) { act { $0.removeSub(item.id, sub.id) } }.probe("ignore." + sub.name)
+                IconButton(icon: Icon.add, hint: L("加入子任务"), say: $hint) { act { $0.acceptSub(item.id, sub.id) } }.probe("accept." + sub.name)
+                IconButton(icon: Icon.ignore, hint: L("忽略这条建议"), say: $hint) { act { $0.removeSub(item.id, sub.id) } }.probe("ignore." + sub.name)
             case .todo:
-                IconButton(icon: Icon.hand, hint: "交给 Agent", say: $hint) { hint = nil; hand() }.probe("hand." + sub.name)
+                IconButton(icon: Icon.hand, hint: L("交给 Agent"), say: $hint) { hint = nil; hand() }.probe("hand." + sub.name)
             case .queued, .opening:
                 if let id = model.pendingLaunch(sub) {
-                    IconButton(icon: Icon.copy, hint: "复制命令，粘到终端里执行", say: $hint) { Launcher.copy(id) }.probe("copy." + sub.name)
+                    IconButton(icon: Icon.copy, hint: L("复制命令，粘到终端里执行"), say: $hint) { Launcher.copy(id) }.probe("copy." + sub.name)
                 }
-                release("收回，先不交给它")
+                release(L("收回，先不交给它"))
             case .running, .waiting, .seen:
-                release("收回，不再算它的对话")
+                release(L("收回，不再算它的对话"))
             }
         }
     }
@@ -305,34 +307,35 @@ struct HandoffSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("交给 Agent").font(.system(size: 17, weight: .semibold))
+                Text(L("交给 Agent")).font(.system(size: 17, weight: .semibold))
                 Text(item.name + " / " + sub.name).foregroundStyle(.secondary).lineLimit(2)
             }
             if agents.count > 3 { which.pickerStyle(.menu) } else if !agents.isEmpty { which.pickerStyle(.radioGroup).horizontalRadioGroupLayout() }
             HStack {
-                Picker("在哪个目录", selection: $dir) {
-                    if dir.isEmpty { Text("请选择").tag("") }
+                Picker(L("在哪个目录"), selection: $dir) {
+                    if dir.isEmpty { Text(L("请选择")).tag("") }
                     ForEach(([extra].compactMap { $0 } + model.dirs(for: item).filter { $0 != extra }).prefix(12), id: \.self) { d in
                         Text((d as NSString).abbreviatingWithTildeInPath).tag(d)
                     }
                 }
-                Button("选择…", action: choose)
+                Button(L("选择…"), action: choose)
             }
             if Launcher.isRepo(dir) {
-                Toggle("在单独的 worktree 里改，不碰我手上的代码", isOn: $worktree)
+                Toggle(L("在单独的 worktree 里改，不碰我手上的代码"), isOn: $worktree)
             }
             VStack(alignment: .leading, spacing: 5) {
-                Text("交代给它的话，发出前可以改").foregroundStyle(.secondary)
+                Text(L("交代给它的话，发出前可以改")).foregroundStyle(.secondary)
                 TextEditor(text: $prompt).font(.system(size: 13)).scrollContentBackground(.hidden).padding(6)
                     .inset(Look.card).frame(height: 160)
             }
-            Text(connected ? "它停下来时会显示“等你处理”。要不要算完成，由你来勾。" : "还没有能从这里打开的 Agent。请到设置的“接入 Agent”里复制那句话，让它自己接进来。")
+            Text(connected ? L("它停下来时会显示“等你处理”。要不要算完成，由你来勾。") : L("还没有能从这里打开的 Agent。请到设置的“接入 Agent”里复制那句话，让它自己接进来。"))
+                .fixedSize(horizontal: false, vertical: true)
                 .font(.system(size: 12)).foregroundStyle(connected ? Color.secondary : Look.wait)
             HStack {
-                Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("取消"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("放着等它来取") { model.queue(item, sub, dir: dir); dismiss() }.disabled(dir.isEmpty).probe("sheet.queue")
-                Button("现在打开对话") {
+                Button(L("放着等它来取")) { model.queue(item, sub, dir: dir); dismiss() }.disabled(dir.isEmpty).probe("sheet.queue")
+                Button(L("现在打开对话")) {
                     model.handOff(item, sub, agent: agent, dir: dir, worktree: worktree && Launcher.isRepo(dir), prompt: prompt)
                     dismiss()
                 }
@@ -349,7 +352,7 @@ struct HandoffSheet: View {
     }
 
     private var which: some View {
-        Picker("用哪个", selection: $agent) { ForEach(agents) { Text($0.title).tag($0.id) } }
+        Picker(L("用哪个"), selection: $agent) { ForEach(agents) { Text($0.title).tag($0.id) } }
     }
 
     private func choose() {

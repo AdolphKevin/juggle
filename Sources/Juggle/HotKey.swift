@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import JuggleText
 
 /// 一个组合键，用户想用什么就录什么
 struct Shortcut: Codable, Equatable {
@@ -12,7 +13,7 @@ struct Shortcut: Codable, Equatable {
     static let standard = Shortcut(keyCode: kVK_ANSI_F, modifiers: optionKey, key: "F")
 
     var label: String {
-        [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")].filter { modifiers & $0.0 != 0 }.map(\.1).joined() + key
+        [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")].filter { modifiers & $0.0 != 0 }.map(\.1).joined() + (keyCode == kVK_Space ? L("空格") : key)
     }
 
     /// 单独一个字母不行，否则平时打字就会触发；F1 这类功能键可以单独用
@@ -49,9 +50,24 @@ struct Shortcut: Codable, Equatable {
 
 /// 系统级快捷键。用 Carbon 注册，不需要辅助功能权限。
 final class HotKey: ObservableObject {
+    enum Problem {
+        case taken(Shortcut), system(Shortcut), bare
+        var text: String {
+            switch self {
+            case .taken(let s): return L("{1} 被别的应用占用了，请换一个", s.label)
+            case .system(let s): return L("{1} 系统正在用，请换一个", s.label)
+            case .bare: return L("要带上 ⌘、⌥ 或 ⌃，不然平时打字就会触发")
+            }
+        }
+        /// 说的就是这个键
+        func isAbout(_ s: Shortcut) -> Bool {
+            switch self { case .taken(let x), .system(let x): return x == s; case .bare: return false }
+        }
+    }
+
     @Published private(set) var current: Shortcut
     /// 没设成时说明原因
-    @Published private(set) var problem: String?
+    @Published private(set) var problem: Problem?
     @Published private(set) var recording = false
 
     private var ref: EventHotKeyRef?
@@ -70,22 +86,25 @@ final class HotKey: ObservableObject {
             DispatchQueue.main.async { me.action() }
             return noErr
         }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
-        if !register(current) { problem = "\(current.label) 被别的应用占用了，请换一个" }
+        if !register(current) { problem = .taken(current) }
     }
 
     func set(_ s: Shortcut) {
         if s.usedBySystem {
-            problem = "\(s.label) 系统正在用，请换一个"
+            problem = .system(s)
         } else if register(s) {
             current = s
             problem = nil
             UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: Self.storeKey)
             return
         } else {
-            problem = "\(s.label) 被别的应用占用了，请换一个"
+            problem = .taken(s)
         }
         _ = register(current) // 没成就接着用原来的
     }
+
+    /// 换了语言，跟着它显示的字也要换
+    func recheck() { current = current }
 
     // MARK: 录制
 
@@ -107,7 +126,7 @@ final class HotKey: ObservableObject {
 
     private func record(_ e: NSEvent) {
         if Int(e.keyCode) == kVK_Escape && e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty { stopRecording(); return }
-        guard let s = Shortcut(e) else { problem = "要带上 ⌘、⌥ 或 ⌃，不然平时打字就会触发"; return }
+        guard let s = Shortcut(e) else { problem = .bare; return }
         set(s)
         stopRecording()
     }

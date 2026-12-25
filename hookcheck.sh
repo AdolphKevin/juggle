@@ -4,6 +4,7 @@ cd "${0:A:h}"
 unset ${(k)parameters[(I)CLAUDE*|CODEX*|PASEO*|REX_BLOCK]} 2>/dev/null
 Z="$PWD/.build-check/debug/juggle-cli"
 T=$(mktemp -d); export JUGGLE_HOME="$T/home"; P=0; F=0
+mkdir -p $JUGGLE_HOME; echo zh-Hans > $JUGGLE_HOME/language # 平时由应用写，下面按中文核对
 ok() { if [[ "$2" == "$3" ]]; then P=$((P+1)); echo "  ✓ $1"; else F=$((F+1)); echo "  ✗ 失败：$1"; echo "     期望 $3"; echo "     实际 $2"; fi }
 got() { python3 - "$JUGGLE_HOME/inbox" <<'P'
 import json,glob,sys,os
@@ -160,6 +161,16 @@ ok "按它登记的命令打开对话，多行和引号原样送到" "$(PATH=$T/
 put abce1111 agent=newbie dir=$W resume=n1
 ok "按它登记的命令接着原来的对话" "$(PATH=$T/fake:$PATH $Z start abce | one)" "$W  open|n1|"
 detached $Z disconnect newbie >/dev/null; ok "移除登记，不留东西" "$(ls $JUGGLE_HOME/agents)" "claude.json"
+
+echo "语言跟着应用走"
+speak() { echo $1 > $JUGGLE_HOME/language }
+speak en; ok "英语" "$(detached $Z tasks --dir /w/none)" "No subtasks are waiting to be picked up in this project."
+ok "接入说明也是英语，里面提到的字和 check 显示的一样" "$($Z guide | head -1) $($Z guide | grep -c '"registered"\|"said" and "stopped"') $(detached $Z check claude | grep -c 'registered\|said:\|stopped:')" "# Connect Juggle to yourself 3 3"
+ok "英语说明里没有漏下的中文" "$($Z guide | perl -CSD -ne 'print if /\p{Han}/')$($Z | perl -CSD -ne 'print if /\p{Han}/')" ""
+speak ja; ok "给人看的用他的语言" "$($Z start 2>&1 </dev/null)" "開くのを待っているチャットはありません。すでに開いたか、取り下げられた可能性があります。"
+ok "给 Agent 看的，中文以外都用英语" "$(detached $Z tasks --dir /w/none)" "No subtasks are waiting to be picked up in this project."
+ok "领取时，交代的话是他的语言" "$(detached $Z take b100 --session j1 | sed -n 2p)" "このサブタスクを完了してください：整理清单"; got >/dev/null; rm -rf $JUGGLE_HOME/claims
+speak zh-Hans
 
 echo "安装（临时目录）"
 mkdir -p $T/src/Juggle.app/Contents/MacOS $T/apps; cp $Z $T/src/Juggle.app/Contents/MacOS/Juggle

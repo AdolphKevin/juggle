@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 import JuggleCore
 import JuggleHooks
 import JuggleSound
+import JuggleText
 
 /// 设置的中间一栏：和专注有关的。版式和任务列表一样，改了立刻生效，没有“保存”
 struct SettingsView: View {
@@ -13,50 +14,62 @@ struct SettingsView: View {
     @AppStorage(Chime.key(.restEnd)) private var restTone = Chime.standard(.restEnd).rawValue
     @AppStorage(Chime.volumeKey) private var volume = Chime.defaultVolume
     @SwiftUI.State private var soundError: String?
+    @SwiftUI.State private var spoken = Speech.choice
     @AppStorage(Theme.key) private var theme = Theme.system.rawValue
 
     var body: some View {
         let s = model.state
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("设置").font(.system(size: 21, weight: .semibold))
+                Text(L("设置")).font(.system(size: 21, weight: .semibold))
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 0) {
-                        length("每轮专注", "work", s.workMinutes, step: 5, max: 120) { v in model.act { $0.setLengths(work: v, rest: s.restMinutes) } }
-                        length("每次休息", "rest", s.restMinutes, step: 1, max: 60) { v in model.act { $0.setLengths(work: s.workMinutes, rest: v) } }
+                        length(L("每轮专注"), "work", s.workMinutes, step: 5, max: 120) { v in model.act { $0.setLengths(work: v, rest: s.restMinutes) } }
+                        length(L("每次休息"), "rest", s.restMinutes, step: 1, max: 60) { v in model.act { $0.setLengths(work: s.workMinutes, rest: v) } }
                     }
                     .padding(.vertical, 12)
                     .card()
-                    note("正在计的这一轮不受影响")
+                    note(L("正在计的这一轮不受影响"))
                 }
-                group("时间到之后") {
-                    choice("继续计时，等我手动结束", "manual", on: !s.autoEnd) { $0.setAutoEnd(false, now: Date()) }
-                    choice("自动结束，开始休息", "auto", on: s.autoEnd) { $0.setAutoEnd(true, now: Date()) }
+                group(L("时间到之后")) {
+                    choice(L("继续计时，等我手动结束"), "manual", on: !s.autoEnd) { $0.setAutoEnd(false, now: Date()) }
+                    choice(L("自动结束，开始休息"), "auto", on: s.autoEnd) { $0.setAutoEnd(true, now: Date()) }
                 }
-                group("提示音") {
-                    tone("bell", "时间到", .focusEnd, focusTone)
-                    tone("cup.and.saucer", "休息结束", .restEnd, restTone)
-                    row("speaker.wave.2", "音量") {
+                group(L("提示音")) {
+                    tone("bell", L("时间到"), .focusEnd, focusTone)
+                    tone("cup.and.saucer", L("休息结束"), .restEnd, restTone)
+                    row("speaker.wave.2", L("音量")) {
                         // 松手就响一声，边调边听
                         Slider(value: $volume, in: 0...1) { editing in if !editing { Chime.play(.focusEnd, preview: true) } }.controlSize(.small).tint(Look.red).frame(maxWidth: 170)
-                        Text(volume < 0.005 ? "静音" : "\(Int((volume * 100).rounded()))%").monospacedDigit().foregroundStyle(Look.dim).frame(width: 38, alignment: .trailing)
+                        Text(volume < 0.005 ? L("静音") : "\(Int((volume * 100).rounded()))%").monospacedDigit().foregroundStyle(Look.dim).lineLimit(1).fixedSize().frame(minWidth: 38, alignment: .trailing)
                     }
-                    note(soundError ?? "实际响度还受系统音量影响", alarm: soundError != nil)
+                    note(soundError ?? L("实际响度还受系统音量影响"), alarm: soundError != nil)
                 }
-                group("快捷键") {
-                    row("keyboard", "新建任务、完成并返回") {
+                group(L("快捷键")) {
+                    row("keyboard", L("新建任务、完成并返回")) {
                         if hotKey.current != .standard && !hotKey.recording {
-                            Button("恢复 \(Shortcut.standard.label)") { hotKey.set(.standard) }.buttonStyle(.plain).foregroundStyle(Look.dim)
+                            Button(L("恢复 {1}", Shortcut.standard.label)) { hotKey.set(.standard) }.buttonStyle(.plain).foregroundStyle(Look.dim)
                         }
                         Button { hotKey.recording ? hotKey.stopRecording() : hotKey.startRecording() } label: {
-                            Text(hotKey.recording ? "请按组合键…" : hotKey.current.label).frame(minWidth: 44)
+                            Text(hotKey.recording ? L("请按组合键…") : hotKey.current.label).frame(minWidth: 44)
                         }
                         .buttonStyle(PanelButton(primary: hotKey.recording)).probe("set.shortcut")
                     }
-                    note(hotKey.problem ?? (hotKey.recording ? "按下你想用的组合键，按 Esc 取消" : "点一下再按键，就能换成任意组合"), alarm: hotKey.problem != nil)
+                    note(hotKey.problem?.text ?? (hotKey.recording ? L("按下你想用的组合键，按 Esc 取消") : L("点一下再按键，就能换成任意组合")), alarm: hotKey.problem != nil)
                 }
-                group("主题") {
+                group(L("主题")) {
                     HStack(spacing: 5) { ForEach(Theme.allCases, id: \.self) { themeTile($0) } }
+                }
+                group(L("语言")) {
+                    row("globe", L("界面语言")) {
+                        Picker(L("界面语言"), selection: Binding(get: { spoken }, set: { spoken = $0; Speech.choose($0) })) {
+                            Text(L("跟随系统（{1}）", Speech.system.name)).tag(Lang?.none)
+                            Divider()
+                            ForEach(Lang.allCases, id: \.self) { Text($0.name).tag(Lang?.some($0)) }
+                        }
+                        .labelsHidden().frame(maxWidth: 220, alignment: .trailing).probe("set.language")
+                    }
+                    if Speech.isHalfway { note(L("系统自带的窗口和菜单，要退出 Juggle 再打开才会换")) }
                 }
             }
             .padding(18)
@@ -92,14 +105,14 @@ struct SettingsView: View {
     /// 和任务页的“今天专注”同一个样子，两边加减
     private func length(_ title: String, _ id: String, _ value: Double, step: Double, max: Double, _ set: @escaping (Double) -> Void) -> some View {
         HStack(spacing: 4) {
-            IconButton(icon: "minus", hint: title + "减 \(Int(step)) 分钟") { set(Swift.max(step, (value / step).rounded(.up) * step - step)) }
+            IconButton(icon: "minus", hint: L("{1}减 {2} 分钟", title, Int(step))) { set(Swift.max(step, (value / step).rounded(.up) * step - step)) }
                 .disabled(value <= step).probe("set.\(id).less")
             VStack(spacing: 3) {
-                Text(value < 1 ? "\(Int(value * 60)) 秒" : "\(Int(value)) 分钟").font(.system(size: 17, weight: .semibold)).monospacedDigit().foregroundStyle(Look.red)
+                Text(value < 1 ? L("{1} 秒", Int(value * 60)) : L("{1} 分钟", Int(value))).font(.system(size: 17, weight: .semibold)).monospacedDigit().foregroundStyle(Look.red)
                 Text(title).font(.system(size: 12)).foregroundStyle(Look.dim)
             }
-            .frame(width: 86)
-            IconButton(icon: Icon.add, hint: title + "加 \(Int(step)) 分钟") { set(Swift.min(max, (value / step).rounded(.down) * step + step)) }
+            .lineLimit(1).fixedSize().frame(minWidth: 86)
+            IconButton(icon: Icon.add, hint: L("{1}加 {2} 分钟", title, Int(step))) { set(Swift.min(max, (value / step).rounded(.down) * step + step)) }
                 .disabled(value >= max).probe("set.\(id).more")
         }
         .frame(maxWidth: .infinity)
@@ -125,7 +138,7 @@ struct SettingsView: View {
         return Button { theme = t.rawValue; t.apply() } label: {
             HStack(spacing: 7) {
                 Image(systemName: t.icon).foregroundStyle(on ? Look.red : Look.dim).accessibilityHidden(true)
-                Text(t.rawValue).lineLimit(1)
+                Text(t.title).lineLimit(1)
             }
             .frame(maxWidth: .infinity).frame(height: 40)
             .card(on ? Look.cardOn : Look.card)
@@ -142,10 +155,11 @@ struct SettingsView: View {
                 ForEach(Tone.allCases) { Text($0.title).tag($0.rawValue) }
                 if let name = Chime.fileName(moment) { Divider(); Text(name).tag(Chime.fileChoice) }
                 Divider()
-                Text("选自己的音频…").tag("open")
+                Text(L("选自己的音频…")).tag("open")
             }
-            .labelsHidden().frame(width: 130).probe("set.tone.\(moment)") // 定宽，自己的音频名字再长也不撑开
-            Button("试听") { Chime.play(moment, preview: true) }.buttonStyle(PanelButton()).probe("set.try.\(moment)")
+            .labelsHidden().id(Lang.current) // 选的没变，下拉框就不会重写上面的字，换了语言要重建
+            .frame(width: Lang.current.isChinese ? 130 : 156).probe("set.tone.\(moment)") // 定宽，自己的音频名字再长也不撑开
+            Button(L("试听")) { Chime.play(moment, preview: true) }.buttonStyle(PanelButton()).probe("set.try.\(moment)")
         }
     }
 
@@ -155,7 +169,7 @@ struct SettingsView: View {
         if id == "open" {
             let panel = NSOpenPanel()
             panel.allowedContentTypes = [.audio]
-            panel.message = "选一段音频，最多响 15 秒"
+            panel.message = L("选一段音频，最多响 15 秒")
             guard panel.runModal() == .OK, let url = panel.url else { return }
             do { try Chime.use(url, moment) } catch { soundError = error.localizedDescription; return }
         } else {
@@ -183,20 +197,20 @@ struct AgentSettings: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("接入 Agent").font(.system(size: 17, weight: .semibold))
-                    note("接入后，在 Agent 里说话会自动切换专注，它停下来会显示“等你处理”。")
+                    Text(L("接入 Agent")).font(.system(size: 17, weight: .semibold))
+                    note(L("接入后，在 Agent 里说话会自动切换专注，它停下来会显示“等你处理”。"))
                 }
                 if !agents.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(agents) { agent($0) }
-                        note(agentError ?? "关掉后，Juggle 不再理会它的动静。", alarm: agentError != nil)
+                        note(agentError ?? L("关掉后，Juggle 不再理会它的动静。"), alarm: agentError != nil)
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text(agents.isEmpty ? "让 Agent 自己接进来" : "接入别的 Agent").fontWeight(.semibold)
+                        Text(agents.isEmpty ? L("让 Agent 自己接进来") : L("接入别的 Agent")).fontWeight(.semibold)
                         Spacer(minLength: 8)
-                        Button(copied ? "已复制" : "复制这句话") {
+                        Button(copied ? L("已复制") : L("复制这句话")) {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(Guide.ask, forType: .string)
                             copied = true
@@ -205,19 +219,19 @@ struct AgentSettings: View {
                     }
                     Text(Guide.ask).font(.system(size: 12)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 10).inset()
-                    note("粘贴给你在用的 Agent，它会把自己接进来，不用再下载。想移除，也跟它说一声。")
+                    note(L("粘贴给你在用的 Agent，它会把自己接进来，不用再下载。想移除，也跟它说一声。"))
                 }
                 if !agents.isEmpty {
                     Divider()
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("在哪里打开对话").fontWeight(.semibold)
+                            Text(L("在哪里打开对话")).fontWeight(.semibold)
                             Spacer(minLength: 8)
-                            Picker("在哪里打开对话", selection: $terminal) { ForEach(terminals, id: \.id) { Text($0.title).tag($0.id) } }
+                            Picker(L("在哪里打开对话"), selection: $terminal) { ForEach(terminals, id: \.id) { Text($0.title).tag($0.id) } }
                                 .labelsHidden().frame(maxWidth: 170, alignment: .trailing)
                                 .onChange(of: terminal) { if terminal != Launcher.choice { UserDefaults.standard.set(terminal, forKey: Launcher.choiceKey) } }
                         }
-                        note("列出的是系统登记的终端。用别的终端，就选“只复制命令”，粘贴过去执行。")
+                        note(L("列出的是系统登记的终端。用别的终端，就选“只复制命令”，粘贴过去执行。"))
                     }
                 }
             }
@@ -247,12 +261,12 @@ struct AgentSettings: View {
                 Toggle(c.title, isOn: Binding(get: { c.isOn }, set: { set(c, $0) })).toggleStyle(.switch).controlSize(.small).tint(Look.red).labelsHidden().probe("set.agent." + c.id)
             }
             if !c.isOn {
-                note("已关掉")
+                note(L("已关掉"))
             } else if let at = heard[c.id] {
                 let ago = Date().timeIntervalSince(at)
-                note((ago < 60 ? "刚刚" : ago < 86400 ? AppModel.span(ago) + "前" : "\(Int(ago / 86400)) 天前") + "收到过消息")
+                note(ago < 60 ? L("刚刚收到过消息") : ago < 86400 ? L("{1}前收到过消息", AppModel.span(ago)) : L("{1} 天前收到过消息", Int(ago / 86400)))
             } else {
-                note("还没收到过消息。新开一个它的对话，说句话试试", alarm: true)
+                note(L("还没收到过消息。新开一个它的对话，说句话试试"), alarm: true)
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
@@ -270,7 +284,7 @@ struct AgentSettings: View {
             try c.save()
             agentError = nil
         } catch {
-            agentError = "没有成功：\(error.localizedDescription)"
+            agentError = L("没有成功：{1}", error.localizedDescription)
         }
         reload()
     }

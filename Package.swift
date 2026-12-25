@@ -9,17 +9,19 @@ let package = Package(
     name: "Juggle",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "JuggleCore"),
-        .target(name: "JuggleHooks"),
+        .target(name: "JuggleText"),
+        .target(name: "JuggleCore", dependencies: ["JuggleText"]),
+        .target(name: "JuggleHooks", dependencies: ["JuggleText"]),
         // 合成声音全是算术，调试构建也要优化，否则点试听要等好几秒
-        .target(name: "JuggleSound", swiftSettings: [.unsafeFlags(["-O"])]),
-        .executableTarget(name: "juggle-cli", dependencies: ["JuggleHooks"]),
+        .target(name: "JuggleSound", dependencies: ["JuggleText"], swiftSettings: [.unsafeFlags(["-O"])]),
+        .executableTarget(name: "juggle-cli", dependencies: ["JuggleHooks", "JuggleText"]),
         .executableTarget(
             name: "Juggle",
-            dependencies: ["JuggleCore", "JuggleHooks", "JuggleSound"],
+            dependencies: ["JuggleCore", "JuggleHooks", "JuggleSound", "JuggleText"],
             swiftSettings: selfTest ? [.define("SELFTEST")] : []
         ),
-        .executableTarget(name: "EngineCheck", dependencies: ["JuggleCore"]),
-        .executableTarget(name: "SoundCheck", dependencies: ["JuggleSound"]),
+        .executableTarget(name: "EngineCheck", dependencies: ["JuggleCore", "JuggleText"]),
+        .executableTarget(name: "SoundCheck", dependencies: ["JuggleSound", "JuggleText"]),
+        .executableTarget(name: "TextCheck", dependencies: ["JuggleText"]),
     ]
 )

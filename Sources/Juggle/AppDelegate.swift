@@ -4,6 +4,7 @@ import SwiftUI
 import JuggleCore
 import JuggleHooks
 import JuggleSound
+import JuggleText
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     let model = AppModel()
@@ -25,6 +26,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.setActivationPolicy(.regular) // 是个应用：常驻程序坞；关了窗口，菜单栏照常计时
+        Speech.changed = { [weak self] in
+            self?.installMenu()
+            self?.hotKey.recheck()
+            self?.model.objectWillChange.send()
+        }
+        Speech.tell()
         installMenu()
         Theme.choice.apply()
         try? Tool.place(from: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/juggle"))
@@ -52,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
         hotKey = HotKey { [weak self] in self?.hotKeyPressed() }
         hotKey.$current.combineLatest(hotKey.$problem).sink { [weak self] now, problem in
-            self?.model.hotKeyLabel = now.label + (problem?.hasPrefix(now.label) == true ? "（被占用）" : "")
+            self?.model.hotKeyLabel = problem?.isAbout(now) == true ? L("{1}（被占用）", now.label) : now.label
         }.store(in: &bag)
 
         model.onEvent = { [weak self] in self?.handle($0) }
@@ -66,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             self.model.notice = nil
             let a = NSAlert()
             a.messageText = text
-            a.addButton(withTitle: "知道了")
+            a.addButton(withTitle: L("知道了"))
             NSApp.activate(ignoringOtherApps: true)
             a.runModal()
         }.store(in: &bag)
@@ -94,7 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     #if SELFTEST
     /// 这几段不抢正在用电脑的人的键盘
-    private static let staysBack = ["agents", "look", "looks", "timeup", "report", "reportnew"].contains(ProcessInfo.processInfo.environment["JG_PART"])
+    private static let staysBack = ["agents", "look", "looks", "timeup", "report", "reportnew", "langs"].contains(ProcessInfo.processInfo.environment["JG_PART"])
     #endif
 
     // MARK: 菜单栏
@@ -236,10 +243,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func makeMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(item("任务面板", #selector(openTasks)))
-        menu.addItem(item("设置…", #selector(openSettings)))
+        menu.addItem(item(L("任务面板"), #selector(openTasks)))
+        menu.addItem(item(L("设置…"), #selector(openSettings)))
         menu.addItem(.separator())
-        menu.addItem(item("退出 Juggle", #selector(quit)))
+        menu.addItem(item(L("退出 Juggle"), #selector(quit)))
         return menu
     }
 
@@ -312,37 +319,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             items.forEach(holder.submenu!.addItem)
             return holder
         }
-        let window = menu("窗口", [
-            std("最小化", #selector(NSWindow.performMiniaturize(_:)), "m"),
-            std("缩放", #selector(NSWindow.performZoom(_:))),
+        let window = menu(L("窗口"), [
+            std(L("最小化"), #selector(NSWindow.performMiniaturize(_:)), "m"),
+            std(L("缩放"), #selector(NSWindow.performZoom(_:))),
             .separator(),
-            item("任务面板", #selector(openTasks), "0"),
+            item(L("任务面板"), #selector(openTasks), "0"),
         ])
         let main = NSMenu()
         [
             menu("Juggle", [
-                std("关于 Juggle", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+                std(L("关于 Juggle"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
                 .separator(),
-                item("设置…", #selector(openSettings), ","),
+                item(L("设置…"), #selector(openSettings), ","),
                 .separator(),
-                std("隐藏 Juggle", #selector(NSApplication.hide(_:)), "h"),
-                std("隐藏其他", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
-                std("全部显示", #selector(NSApplication.unhideAllApplications(_:))),
+                std(L("隐藏 Juggle"), #selector(NSApplication.hide(_:)), "h"),
+                std(L("隐藏其他"), #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+                std(L("全部显示"), #selector(NSApplication.unhideAllApplications(_:))),
                 .separator(),
-                item("退出 Juggle", #selector(quit), "q"),
+                item(L("退出 Juggle"), #selector(quit), "q"),
             ]),
-            menu("文件", [
-                item("新建任务", #selector(openCapture), "n"),
-                std("关闭窗口", #selector(NSWindow.performClose(_:)), "w"),
+            menu(L("文件"), [
+                item(L("新建任务"), #selector(openCapture), "n"),
+                std(L("关闭窗口"), #selector(NSWindow.performClose(_:)), "w"),
             ]),
-            menu("编辑", [
-                std("撤销", Selector(("undo:")), "z"),
-                std("重做", Selector(("redo:")), "z", [.command, .shift]),
+            menu(L("编辑"), [
+                std(L("撤销"), Selector(("undo:")), "z"),
+                std(L("重做"), Selector(("redo:")), "z", [.command, .shift]),
                 .separator(),
-                std("剪切", #selector(NSText.cut(_:)), "x"),
-                std("拷贝", #selector(NSText.copy(_:)), "c"),
-                std("粘贴", #selector(NSText.paste(_:)), "v"),
-                std("全选", #selector(NSText.selectAll(_:)), "a"),
+                std(L("剪切"), #selector(NSText.cut(_:)), "x"),
+                std(L("拷贝"), #selector(NSText.copy(_:)), "c"),
+                std(L("粘贴"), #selector(NSText.paste(_:)), "v"),
+                std(L("全选"), #selector(NSText.selectAll(_:)), "a"),
             ]),
             window,
         ].forEach(main.addItem)

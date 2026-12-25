@@ -1,4 +1,5 @@
 import Foundation
+import JuggleText
 
 /// 提示音的音色。全部现场合成，不带音频文件。
 public enum Tone: String, CaseIterable, Identifiable {
@@ -7,15 +8,15 @@ public enum Tone: String, CaseIterable, Identifiable {
 
     public var title: String {
         switch self {
-        case .bowl: return "颂钵"
-        case .harp: return "竖琴"
-        case .marimba: return "木琴"
-        case .musicBox: return "八音盒"
-        case .chimes: return "风铃"
-        case .bell: return "钟声"
-        case .timer: return "厨房定时器"
-        case .birds: return "鸟鸣"
-        case .doorbell: return "门铃"
+        case .bowl: return L("颂钵")
+        case .harp: return L("竖琴")
+        case .marimba: return L("木琴")
+        case .musicBox: return L("八音盒")
+        case .chimes: return L("风铃")
+        case .bell: return L("钟声")
+        case .timer: return L("厨房定时器")
+        case .birds: return L("鸟鸣")
+        case .doorbell: return L("门铃")
         }
     }
 

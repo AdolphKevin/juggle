@@ -1,14 +1,23 @@
 import Foundation
+import JuggleText
 
-/// 写给 Agent 看的接入说明。Juggle 只讲约定，怎么改自己的配置由它自己决定
+/// 写给 Agent 看的接入说明。Juggle 只讲约定，怎么改自己的配置由它自己决定。
+/// 有中文和英语两份，改了一份要改另一份；界面是别的语言时给英语的
 public enum Guide {
     /// 应用放命令的固定位置，见 Tool。说明会被抄进配置里，所以不写死用户名
     private static let tool = #""$HOME/Library/Application Support/Juggle/bin/juggle""#
 
     /// 你粘给任意 Agent 的那句话
-    public static var ask: String { "请把 Juggle 接入你自己：运行 \(tool) guide，照它输出的说明做。" }
+    public static var ask: String { L("请把 Juggle 接入你自己：运行 {1} guide，照它输出的说明做。", tool) }
 
-    public static var connect: String {
+    public static var connect: String { Lang.current.isChinese ? connectChinese : connectEnglish }
+    public static var remove: String { Lang.current.isChinese ? removeChinese : removeEnglish }
+
+    private static func indented(_ s: String) -> String { s.split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? "" : "    " + $0 }.joined(separator: "\n") }
+
+    // MARK: 中文
+
+    private static var connectChinese: String {
         """
         # 把 Juggle 接入你自己
 
@@ -71,7 +80,7 @@ public enum Guide {
         把下面这段写进你的 skill 或单独的规则文件，对所有项目生效；没有这种机制，才加到你的全局说明文件末尾。已经有了就不要重复加。
         除了 claude 和 codex，take 要加上 --agent 名字 --session 对话编号。你拿不到自己的对话编号，就跳过这一步，并告诉用户这一项用不了。
 
-        \(howToTake.split(separator: "\n", omittingEmptySubsequences: false).map { $0.isEmpty ? "" : "    " + $0 }.joined(separator: "\n"))
+        \(indented(takeChinese))
 
         ## 5. 确认接通，然后告诉用户
 
@@ -87,20 +96,20 @@ public enum Guide {
         """
     }
 
-    public static var remove: String {
+    private static var removeChinese: String {
         """
         # 把 Juggle 从你自己这里移除
 
         只移除你自己的，不要动别的 Agent，也不要删 Juggle 应用和它的数据。
 
         1. 先备份，再从你的 hook、插件或扩展配置里删掉调用 Juggle/bin/juggle 的那几条，其余内容不动。
-        2. 删掉你的 skill、规则文件或全局说明里“Juggle 任务”那一段。
+        2. 删掉你的 skill、规则文件或全局说明里“Juggle 任务”那一段；用英语接入的，标题是 Juggle tasks。
         3. 执行 \(tool) disconnect 名字。“名字”是用户在终端里启动你的命令名，执行 \(tool) status 能看到登记过的。
         4. 告诉用户改了哪些文件、备份在哪。
         """
     }
 
-    static let howToTake = """
+    private static let takeChinese = """
     ## Juggle 任务
 
     用户让你从 Juggle 里取任务时，执行：
@@ -111,5 +120,114 @@ public enum Guide {
         "$J" suggest 编号 "子任务名"     # 发现还有该做的，提个建议，由用户决定
 
     一次只领一个。做完就停下来等用户验收，不要自己接着领下一个。
+    """
+
+    // MARK: 英语
+
+    private static var connectEnglish: String {
+        """
+        # Connect Juggle to yourself
+
+        Juggle is the user's task panel and focus timer. It needs to know two things from you: which conversation the user just spoke in, and when you stop and wait for the user.
+        "You" below means the agent reading this. Juggle is already installed, so there is nothing to download. Connect only yourself and leave other agents alone.
+        Talk to the user in the language they use with you, even though these instructions are in English.
+
+            J=\(tool)
+
+        ## 1. Check whether you are already connected
+
+            "$J" check NAME
+
+        NAME is the command the user types in a terminal to start you, such as claude, codex or gemini. Juggle uses it to recognize your process, so it must match exactly.
+        If it says "registered" and your configuration already contains the two Juggle commands, do not add or rewrite anything; go straight to step 4.
+        The older form, hook claude or hook codex without said or stopped at the end, still works. If "said" and "stopped" have no time yet, the user most likely has not trusted the hook; see step 5.
+
+        ## 2. Run a command at two moments
+
+        Use your own hooks, plugins or extension mechanism, in user-level configuration that applies to every project. If you are unsure of the format, look it up in your official documentation. Do not guess.
+
+        - **When the user sends a message**: said
+        - **When you stop and it is the user's turn**: stopped
+
+        If your hooks pass JSON on standard input and it contains session_id and cwd, use these as they are:
+
+            /bin/sh -c '"$HOME/Library/Application Support/Juggle/bin/juggle" hook NAME said >/dev/null 2>&1 || true'
+            /bin/sh -c '"$HOME/Library/Application Support/Juggle/bin/juggle" hook NAME stopped >/dev/null 2>&1 || true'
+
+        It also reads these fields when present: last_assistant_message or prompt_response (your final reply; only the last sentence is kept) and transcript_path.
+
+        Otherwise, for example when connecting through a plugin, pass the values yourself:
+
+            "$J" said    --agent NAME --dir PROJECT_DIR --session SESSION_ID [--title TITLE]
+            "$J" stopped --agent NAME --dir PROJECT_DIR --session SESSION_ID [--title TITLE] [--text YOUR_FINAL_REPLY]
+
+        Requirements:
+
+        - Back up the configuration before changing it. Add only these two commands; keep all other content, order and formatting. If you cannot parse the configuration, stop and tell the user.
+        - A failure, a timeout or a missing Juggle must never affect your normal work. Set a 5-second timeout if you can, and keep the output out of the conversation.
+        - When running the command from a plugin, pass each argument separately instead of building one shell string.
+        - Always use the same ID for the same conversation, and different IDs for different conversations.
+        - Report only conversations the user personally speaks in. Do not report subagents, background tasks, scheduled tasks or one-off scripted runs.
+        - Messages injected by a tool are not the user speaking, so do not report said for them. If one sets you running again, you may report resumed, with the same arguments as said.
+        - When passing values yourself, do not include what the user said. It is fine if the hook's JSON contains it; Juggle does not store it.
+
+        ## 3. Register yourself
+
+            "$J" connect NAME --title "Display Name" \\
+              --start '["command","argument","{prompt}"]' \\
+              --resume '["command","argument","{session}"]' \\
+              --headless '["argument"]'
+
+        - --start: opens a new interactive conversation in a terminal and sends {prompt} as the first message. Used when the user hands you a task from Juggle. It must not be the kind that exits after one run.
+        - --resume: continues the conversation whose ID is {session}.
+        - --headless: arguments that mean a one-off run that exits when done. Any one of them counts, for example ["-p","--print"].
+        - All are JSON arrays, one argument per item, and do not go through a shell. Leave out any you cannot support. claude and codex only need the name.
+
+        ## 4. Let the user ask you to pick up tasks
+
+        Put the text below into a skill or a separate rules file of yours that applies to every project. Only if you have no such mechanism, append it to your global instructions file. Do not add it twice.
+        Except for claude and codex, take needs --agent NAME --session SESSION_ID added. If you cannot get your own session ID, skip this step and tell the user this part is unavailable.
+
+        \(indented(takeEnglish))
+
+        ## 5. Confirm it works, then tell the user
+
+        Ask the user to open a new conversation with you, say anything, and wait for you to finish. Then run:
+
+            "$J" check NAME
+
+        You are connected only when both "said" and "stopped" show a time. If not, go back to step 2 and do not claim it works. Running the commands by hand does not count.
+        If your commands run in a sandbox and cannot write to ~/Library/Application Support/Juggle, ask the user to approve it.
+
+        Finally, tell the user: which files you changed and where the backups are; whether they need to reopen the conversation; whether they must first trust the new hooks, and where (in Codex, type /hooks); and any step that did not work.
+        To undo all this, they can ask you to run "$J" guide remove.
+        """
+    }
+
+    private static var removeEnglish: String {
+        """
+        # Remove Juggle from yourself
+
+        Remove only your own connection. Leave other agents alone, and do not delete the Juggle app or its data.
+        Talk to the user in the language they use with you.
+
+        1. Back up first, then delete the entries that call Juggle/bin/juggle from your hooks, plugin or extension configuration. Leave everything else as it is.
+        2. Delete the "Juggle tasks" section from your skill, rules file or global instructions. It may be titled "Juggle 任务" if you connected in Chinese.
+        3. Run \(tool) disconnect NAME. NAME is the command the user types in a terminal to start you; \(tool) status lists everything registered.
+        4. Tell the user which files you changed and where the backups are.
+        """
+    }
+
+    private static let takeEnglish = """
+    ## Juggle tasks
+
+    When the user asks you to pick up a task from Juggle, run:
+
+        J="$HOME/Library/Application Support/Juggle/bin/juggle"
+        "$J" tasks                     # subtasks waiting to be picked up in this project
+        "$J" take CODE                 # take one and follow the brief it prints
+        "$J" suggest CODE "SUBTASK"    # suggest something else that needs doing; the user decides
+
+    Take only one at a time. When it is done, stop and wait for the user to review it. Do not take the next one on your own.
     """
 }

@@ -1,9 +1,19 @@
 import SwiftUI
 import JuggleCore
+import JuggleText
 
 /// 报表翻到了哪里
 struct ReportPage: Equatable {
-    enum Span: String, CaseIterable { case day = "每日", week = "每周", month = "最近 30 天" }
+    enum Span: CaseIterable {
+        case day, week, month
+        var title: String {
+            switch self {
+            case .day: return L("每日")
+            case .week: return L("每周〔报表〕")
+            case .month: return L("最近 30 天")
+            }
+        }
+    }
     var span = Span.day
     /// 看哪一天、哪天所在的那一周；空的就是今天，过了零点自己翻过去
     var day: Date?
@@ -41,10 +51,10 @@ struct ReportView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 head(from, days, since)
-                ReportStats(r: r, before: e.reportBefore(from: from, days: days, now: model.now), than: than(from, days))
+                ReportStats(r: r, before: e.reportBefore(from: from, days: days, now: model.now), than: { than(from, days, $0) })
                 asks(r)
                 if r.total < 60 {
-                    Text("这段时间没有专注").font(.system(size: 12)).foregroundStyle(Look.dim).frame(maxWidth: .infinity).padding(.vertical, 56).card().probe("report.none")
+                    Text(L("这段时间没有专注")).font(.system(size: 12)).foregroundStyle(Look.dim).frame(maxWidth: .infinity).padding(.vertical, 56).card().probe("report.none")
                 } else {
                     switch page.span {
                     case .day: DayLanes(d: r.days[0], items: r.items, acts: acts(r))
@@ -81,11 +91,11 @@ struct ReportView: View {
         let last = plus(from, days - 1), now = last >= today, isDay = page.span == .day
         func turn(_ d: Date) { model.report.day = d >= today ? nil : d; model.report.all = false }
         return HStack(spacing: 14) {
-            Text("专注报表").font(.system(size: 21, weight: .semibold)).fixedSize()
+            Text(L("专注报表")).font(.system(size: 21, weight: .semibold)).fixedSize()
             HStack(spacing: 0) {
                 ForEach(ReportPage.Span.allCases, id: \.self) { x in
                     Button { model.report.span = x; model.report.all = false } label: {
-                        Text(x.rawValue).fontWeight(page.span == x ? .semibold : .regular).fixedSize()
+                        Text(x.title).fontWeight(page.span == x ? .semibold : .regular).fixedSize()
                             .padding(.horizontal, 12).padding(.vertical, 4)
                             .background { if page.span == x { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Look.segment).shadow(color: .black.opacity(0.12), radius: 1.5, y: 1) } }
                             .contentShape(Rectangle())
@@ -96,15 +106,21 @@ struct ReportView: View {
             .padding(2).inset(Look.chip)
             Spacer(minLength: 0)
             if page.span == .month {
-                Text("\(Words.date(from)) – \(Words.date(last))").monospacedDigit().fixedSize()
+                Text("\(Dates.day(from)) – \(Dates.day(last))").monospacedDigit().fixedSize()
             } else {
-                HStack(spacing: 6) {
-                    if !now { Button(isDay ? "回到今天" : "回到本周") { turn(today) }.buttonStyle(PanelButton()).probe("report.home") }
-                    step("chevron.left", isDay ? "前一天" : "前一周", off: from <= since) { turn(plus(day, isDay ? -1 : -7)) }.probe("report.back")
-                    (Text(called(from, now)).fontWeight(.semibold) + Text(isDay ? "\(Words.date(day)) \(Words.weekday(day))" : "\(Words.date(from)) – \(Words.date(last))"))
-                        .monospacedDigit().fixedSize().probe("report.when")
-                    step("chevron.right", isDay ? "后一天" : "后一周", off: now) { turn(plus(day, isDay ? 1 : 7)) }.probe("report.next")
+                // 有的语言写得长：放不下时先省掉“上周”，再把按钮写短，日期一直写全
+                ViewThatFits(in: .horizontal) {
+                    ForEach(0..<3, id: \.self) { short in
+                        HStack(spacing: 6) {
+                            if !now { Button(short == 2 ? (isDay ? L("今天") : L("本周")) : isDay ? L("回到今天") : L("回到本周")) { turn(today) }.buttonStyle(PanelButton()).probe("report.home") }
+                            step("chevron.left", isDay ? L("前一天") : L("前一周"), off: from <= since) { turn(plus(day, isDay ? -1 : -7)) }.probe("report.back")
+                            (Text(short == 0 ? called(from, now) : "").fontWeight(.semibold) + Text(isDay ? Words.full(day) : "\(Dates.day(from)) – \(Dates.day(last))"))
+                                .monospacedDigit().fixedSize().probe("report.when")
+                            step("chevron.right", isDay ? L("后一天") : L("后一周"), off: now) { turn(plus(day, isDay ? 1 : 7)) }.probe("report.next")
+                        }
+                    }
                 }
+                .layoutPriority(1)
             }
         }
     }
@@ -115,18 +131,19 @@ struct ReportView: View {
     }
 
     private func called(_ from: Date, _ now: Bool) -> String {
-        if page.span == .day { return now ? "今天 " : from == plus(today, -1) ? "昨天 " : "" }
-        return now ? "本周 " : plus(from, 7) == range(of: today) ? "上周 " : ""
+        if page.span == .day { return now ? L("今天") + " " : from == plus(today, -1) ? L("昨天") + " " : "" }
+        return now ? L("本周") + " " : plus(from, 7) == range(of: today) ? L("上周") + " " : ""
     }
 
     private func range(of d: Date) -> Date { plus(d, -((cal.component(.weekday, from: d) + 5) % 7)) }
 
-    private func than(_ from: Date, _ days: Int) -> String {
+    /// 上一个同一时刻的数，连着说它是什么时候的
+    private func than(_ from: Date, _ days: Int, _ old: String) -> String {
         let now = plus(from, days) > model.now
         switch page.span {
-        case .day: return now ? "昨天这时" : "前一天"
-        case .week: return now ? "上周这时" : "前一周"
-        case .month: return "再前 30 天"
+        case .day: return now ? L("昨天这时 {1}", old) : L("前一天 {1}", old)
+        case .week: return now ? L("上周这时 {1}", old) : L("前一周 {1}", old)
+        case .month: return L("再前 30 天 {1}", old)
         }
     }
 
@@ -135,18 +152,18 @@ struct ReportView: View {
     /// 说出事实，改不改由人定
     @ViewBuilder private func asks(_ r: Report) -> some View {
         if let u = e.shortened, u.start >= r.days[0].day, u.start < plus(r.days.last!.day, 1) {
-            ask("已改成 \(Words.clock(u.end)) 结束，少算 \(AppModel.span(u.less))。") {
-                Button("撤销") { model.act { $0.undoShorten() } }.probe("report.undo")
+            ask(L("已改成 {1} 结束，少算 {2}。", Words.clock(u.end), AppModel.span(u.less))) {
+                Button(L("撤销")) { model.act { $0.undoShorten() } }.probe("report.undo")
             }
         }
         let long = r.days.flatMap(\.stints).filter(\.maybeForgotten)
         ForEach(long.suffix(3).reversed()) { s in // 多了会把图挤下去：先问最近的，处理完再补上来
-            ask("\(Words.date(s.start)) \(Words.clock(s.start)) 开始的专注，到\(Words.later(s.end, than: s.start))才结束，共 \(AppModel.span(s.seconds))。是忘了结束吗？") {
-                Button("没忘") { model.act { $0.confirm(s) } }.probe("report.fine")
-                Button("改结束时间") { fixing = s }.probe("report.fix")
+            ask(L("{1} 开始的专注，到{2}才结束，共 {3}。是忘了结束吗？", "\(Dates.day(s.start)) \(Words.clock(s.start))", Words.later(s.end, than: s.start), AppModel.span(s.seconds))) {
+                Button(L("没忘")) { model.act { $0.confirm(s) } }.probe("report.fine")
+                Button(L("改结束时间")) { fixing = s }.probe("report.fix")
             }
         }
-        if long.count > 3 { Text("还有 \(long.count - 3) 段也满 2 小时，处理完上面的再列出来。").font(.system(size: 12)).foregroundStyle(Look.dim).padding(.leading, 20) }
+        if long.count > 3 { Text(L("还有 {1} 段也满 2 小时，处理完上面的再列出来。", long.count - 3)).font(.system(size: 12)).foregroundStyle(Look.dim).padding(.leading, 20) }
     }
 
     private func ask(_ text: String, @ViewBuilder _ buttons: () -> some View) -> some View {
@@ -166,16 +183,16 @@ struct ReportView: View {
 private struct ReportStats: View {
     let r: Report
     let before: Report?
-    let than: String
+    let than: (String) -> String
 
     var body: some View {
         let known = r.days.contains { !$0.onlyTotal } // 只记了总数的日子，其余三个不知道
         let same = before.flatMap { b in b.days.contains(where: \.onlyTotal) ? nil : b }
         HStack(alignment: .top, spacing: 0) {
-            cell(AppModel.span(r.total), "专注时长", before.map { AppModel.span($0.total) })
-            cell(known ? "\(r.fulls) 轮" : "—", "完整番茄钟", same.map { "\($0.fulls) 轮" })
-            cell(known ? AppModel.span(r.longest) : "—", "最长一段", same.map { AppModel.span($0.longest) })
-            cell(known ? "\(r.switches) 次" : "—", "换任务", same.map { "\($0.switches) 次" })
+            cell(AppModel.span(r.total), L("专注时长"), before.map { AppModel.span($0.total) })
+            cell(known ? L("{1} 轮", r.fulls) : "—", L("完整番茄钟"), same.map { L("{1} 轮", $0.fulls) })
+            cell(known ? AppModel.span(r.longest) : "—", L("最长一段"), same.map { AppModel.span($0.longest) })
+            cell(known ? L("{1} 次", r.switches) : "—", L("换任务"), same.map { L("{1} 次", $0.switches) })
         }
         .padding(.vertical, 16).padding(.horizontal, 8)
         .card()
@@ -185,7 +202,7 @@ private struct ReportStats: View {
         VStack(spacing: 2) {
             Text(value).font(.system(size: 20, weight: .semibold)).foregroundStyle(Look.red).minimumScaleFactor(0.7).padding(.bottom, 1)
             Text(name)
-            if before != nil { Text(old.map { "\(than) \($0)" } ?? " ").font(.system(size: 12)).foregroundStyle(Look.dim).minimumScaleFactor(0.8) }
+            if before != nil { Text(old.map(than) ?? " ").font(.system(size: 12)).foregroundStyle(Look.dim).minimumScaleFactor(0.8) }
         }
         .monospacedDigit().lineLimit(1).frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine).probe("report.stat." + name)
@@ -210,7 +227,7 @@ private struct DayLanes: View {
             let last = Calendar.current.dateInterval(of: .hour, for: list.map(\.end).max()!.addingTimeInterval(3599))!.start
             let to = max(from.addingTimeInterval(6 * 3600), last)
             VStack(alignment: .leading, spacing: 0) {
-                Text("几点在做什么").font(.system(size: 14, weight: .semibold)).padding(.bottom, 10)
+                Text(L("几点在做什么")).font(.system(size: 14, weight: .semibold)).padding(.bottom, 10)
                 ReportRow(height: 22) { EmptyView() } middle: { w in ticks(from, to, w).onAppear { width = w }.onChange(of: w) { width = w } } end: { EmptyView() }
                 ForEach(rows(list), id: \.id) { row in
                     let it = row.id.flatMap { items[$0] }
@@ -245,7 +262,7 @@ private struct DayLanes: View {
         ZStack(alignment: .topLeading) {
             ForEach(Array(hours(from, to, w).enumerated()), id: \.element) { i, t in
                 let new = i > 0 && !Calendar.current.isDate(t, inSameDayAs: hours(from, to, w)[i - 1])
-                Text((new ? "第二天 " : "") + "\(Calendar.current.component(.hour, from: t)) 点")
+                Text(new ? L("第二天 {1} 点", Calendar.current.component(.hour, from: t)) : L("{1} 点", Calendar.current.component(.hour, from: t)))
                     .font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim).fixedSize()
                     .frame(width: 100).offset(x: x(t, from, to, w) - 50)
             }
@@ -258,7 +275,7 @@ private struct DayLanes: View {
         ZStack(alignment: .topLeading) {
             ForEach(hours(from, to, w), id: \.self) { t in Rectangle().fill(Look.line).frame(width: 1, height: height).offset(x: x(t, from, to, w)) }
             ForEach(list) { s in
-                Poke(tip: Tip.Words(title: "\(Words.between(s))，\(AppModel.span(s.seconds))", line: Words.subs(s, it)),
+                Poke(tip: Tip.Words(title: L("{1}，{2}", Words.between(s), AppModel.span(s.seconds)), line: Words.subs(s, it)),
                      info: { PopInfo(s, it, d) }, acts: acts) { near in
                     RoundedRectangle(cornerRadius: 4, style: .continuous).fill(it == nil ? Look.mute : Look.tom).brightness(near ? 0.06 : 0)
                         .frame(width: max(4, x(s.end, from, to, w) - x(s.start, from, to, w) - 1), height: 16).padding(.top, 8).padding(.bottom, 4)
@@ -320,7 +337,7 @@ private struct WeekCalendar: View {
         let from = Int(spans.map(\.0).min() ?? 9)
         let to = min(26, max(from + 8, Int((spans.map(\.1).max() ?? 18).rounded(.up)))) // 忘了结束的会走到第二天，画到凌晨 2 点为止
         VStack(alignment: .leading, spacing: 0) {
-            Text("每天几点在做什么").font(.system(size: 14, weight: .semibold)).padding(.bottom, 12)
+            Text(L("每天几点在做什么")).font(.system(size: 14, weight: .semibold)).padding(.bottom, 12)
             HStack(alignment: .top, spacing: 0) {
                 Color.clear.frame(width: gutter, height: 1)
                 ForEach(r.days) { heading($0) }
@@ -361,7 +378,7 @@ private struct WeekCalendar: View {
         return DateButton(off: off, action: { go(d.day) }) {
             VStack(spacing: 2) {
                 HStack(spacing: 5) {
-                    Text(Words.weekday(d.day))
+                    Text(Dates.weekday(d.day))
                     Text("\(Calendar.current.component(.day, from: d.day))").fontWeight(isToday ? .semibold : .regular).foregroundStyle(isToday ? .white : off ? Look.dim : .primary)
                         .padding(.horizontal, isToday ? 4 : 0).frame(minWidth: isToday ? 24 : 0).frame(height: 24)
                         .background { if isToday { Capsule().fill(Look.solid) } }
@@ -379,11 +396,11 @@ private struct WeekCalendar: View {
         ZStack(alignment: .topLeading) {
             Rectangle().fill(Calendar.current.isDateInWeekend(d.day) ? Look.field : .clear)
             Rectangle().fill(Look.line).frame(width: 1)
-            if d.onlyTotal { Text("只记了总数").font(.system(size: 11)).foregroundStyle(Look.dim).frame(maxWidth: .infinity).padding(.top, 8) }
+            if d.onlyTotal { Text(L("只记了总数")).lineLimit(1).minimumScaleFactor(0.7).font(.system(size: 11)).foregroundStyle(Look.dim).frame(maxWidth: .infinity).padding(.top, 8) }
             ForEach(d.stints.filter(\.counts)) { s in
                 let it = s.item.flatMap { r.items[$0] }, top = hour(s.start, d.day), height = CGFloat(min(hour(s.end, d.day), Double(to)) - top) * tall - 1
                 if top < Double(to) {
-                    Poke(tip: Tip.Words(title: it?.name ?? Words.loose, line: "\(Words.between(s))，\(AppModel.span(s.seconds))"),
+                    Poke(tip: Tip.Words(title: it?.name ?? Words.loose, line: L("{1}，{2}", Words.between(s), AppModel.span(s.seconds))),
                          info: { PopInfo(s, it, d) }, acts: acts) { near in block(s, it, height, near) }
                         .probe("block.\(Engine.day(d.day)) \(Words.clock(s.start))")
                         .padding(.leading, 3).padding(.trailing, 3).offset(y: y(top, from))
@@ -446,7 +463,7 @@ private struct MonthBars: View {
         let top = max(60, r.days.map(\.total).max() ?? 0), best = r.days.first { $0.total == top }?.day
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("每天多久").font(.system(size: 14, weight: .semibold))
+                Text(L("每天多久")).font(.system(size: 14, weight: .semibold))
                 Text(says).font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim)
             }
             .padding(.bottom, 12)
@@ -464,14 +481,15 @@ private struct MonthBars: View {
                             }
                             .frame(height: d.total < 60 ? 2 : max(2, d.total / top * 120))
                             Text(mark(d.day)).font(.system(size: 12, weight: d.day == today ? .semibold : .regular)).monospacedDigit()
-                                .foregroundStyle(d.day == today ? .primary : Look.dim).fixedSize().frame(width: 1, height: 16).padding(.top, 6)
+                                .foregroundStyle(d.day == today ? .primary : Look.dim).fixedSize()
+                                .frame(width: 1, height: 16, alignment: d.day == today && mark(d.day).count > 6 ? .trailing : .center).padding(.top, 6) // 法语的“今天”很长，居中会出框
                         }
                         .frame(height: 166)
                     }
-                    .accessibilityLabel("\(Words.date(d.day)) \(Words.weekday(d.day))，\(d.total < 60 ? "没有专注" : AppModel.span(d.total))")
+                    .accessibilityLabel(L("{1}，{2}", Words.full(d.day), d.total < 60 ? L("没有专注") : AppModel.span(d.total)))
                     .onHover { near = $0 ? d.day : near == d.day ? nil : near }
                     .anchorPreference(key: TipKey.self, value: .bounds) { a in
-                        near == d.day && d.day >= since ? Tip(words: .init(title: d.total < 60 ? "没有专注" : AppModel.span(d.total), line: "\(Words.date(d.day)) \(Words.weekday(d.day))"), at: a) : nil
+                        near == d.day && d.day >= since ? Tip(words: .init(title: d.total < 60 ? L("没有专注") : AppModel.span(d.total), line: Words.full(d.day)), at: a) : nil
                     }
                     .probe("bar.\(Engine.day(d.day))")
                 }
@@ -484,16 +502,15 @@ private struct MonthBars: View {
 
     /// 只标周一和今天，标满了反而看不清
     private func mark(_ d: Date) -> String {
-        if d == today { return "今天" }
-        let c = Calendar.current.dateComponents([.month, .day, .weekday], from: d)
-        return c.weekday == 2 && today.timeIntervalSince(d) > 48 * 3600 ? "\(c.month!)/\(c.day!)" : " "
+        if d == today { return L("今天") }
+        return Calendar.current.component(.weekday, from: d) == 2 && today.timeIntervalSince(d) > 48 * 3600 ? Dates.short(d) : " "
     }
 
     private var says: String {
         guard r.busy > 1 else { return "" }
         let hours = r.hours, h = hours.firstIndex(of: hours.max()!)!
-        let part = h < 6 ? "凌晨" : h < 12 ? "上午" : h < 13 ? "中午" : h < 18 ? "下午" : "晚上"
-        return "专注了 \(r.busy) 天，平均每天 \(AppModel.span(r.total / Double(r.busy)))" + (hours[h] < 60 ? "" : "，\(part) \(h > 12 ? h - 12 : h) 点到 \((h + 1) % 12 == 0 ? 12 : (h + 1) % 12) 点专注得最多")
+        let each = AppModel.span(r.total / Double(r.busy))
+        return hours[h] < 60 ? L("专注了 {1} 天，平均每天 {2}", r.busy, each) : L("专注了 {1} 天，平均每天 {2}，{3}专注得最多", r.busy, each, Words.hour(h))
     }
 }
 
@@ -501,7 +518,7 @@ private struct SinceLine: View {
     let r: Report
     let since: Date
     var body: some View {
-        if r.days[0].day < since { Text("\(Words.date(since))才开始记录。").font(.system(size: 12)).foregroundStyle(Look.dim) }
+        if r.days[0].day < since { Text(L("{1}才开始记录。", Dates.day(since))).font(.system(size: 12)).foregroundStyle(Look.dim) }
     }
 }
 
@@ -519,7 +536,7 @@ private struct ReportWhere: View {
         let order = r.tasks, max = 6, shown = all || order.count <= max + 1 ? order : Array(order.prefix(max)), rest = order.dropFirst(shown.count)
         let others = rest.reduce(0) { $0 + $1.seconds }, top = Swift.max(order.first?.seconds ?? 0, others, r.loose, 60) // 其余的合起来可能比第一名还久
         VStack(alignment: .leading, spacing: 0) {
-            Text("花在哪").font(.system(size: 14, weight: .semibold)).padding(.bottom, 10)
+            Text(L("花在哪")).font(.system(size: 14, weight: .semibold)).padding(.bottom, 10)
             ForEach(shown, id: \.id) { t in
                 let it = r.items[t.id]!
                 Poke(tip: nil, info: { PopInfo(it, r, today) }, acts: acts) { near in
@@ -528,14 +545,14 @@ private struct ReportWhere: View {
                 .probe("where." + it.name)
             }
             if !rest.isEmpty {
-                Button { all = true } label: { line("其余 \(rest.count) 个任务", others, top, Look.mute, dim: true) }.buttonStyle(.plain).probe("where.rest")
+                Button { all = true } label: { line(L("其余 {1} 个任务", rest.count), others, top, Look.mute, dim: true) }.buttonStyle(.plain).probe("where.rest")
             }
             if r.loose >= 60 { line(Words.loose, r.loose, top, Look.mute, dim: true).probe("where.loose") }
             if order.count > max + 1 {
-                Button(all ? "收起" : "全部列出来") { all.toggle() }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Look.dim).padding(.top, 8).probe("where.all")
+                Button(all ? L("收起") : L("全部列出来")) { all.toggle() }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Look.dim).padding(.top, 8).probe("where.all")
             }
             if !r.done.isEmpty {
-                let text = "完成了 \(r.done.count) 个任务：" + r.done.map(\.item.name).joined(separator: "、")
+                let text = L("完成了 {1} 个任务：{2}", r.done.count, r.done.map(\.item.name).joined(separator: L("、")))
                 Rectangle().fill(Look.line).frame(height: 1).padding(.vertical, 12)
                 Text(text).lineLimit(3).fixedSize(horizontal: false, vertical: true).help(text).probe("report.done")
             }
@@ -595,13 +612,16 @@ struct PopInfo {
     /// 点一段：先后在做哪几个子任务
     init(_ s: Stint, _ it: Item?, _ d: DayReport) {
         item = it
-        line = "\(Words.between(s))，\(AppModel.span(s.seconds))"
+        line = L("{1}，{2}", Words.between(s), AppModel.span(s.seconds))
         if s.parts.count > 1 || Words.sub(s.parts[0].sub, it) != nil {
             parts = s.parts.enumerated().map { i, p in
-                (Words.sub(p.sub, it) ?? "整个任务", s.parts.count == 1 ? "" : Words.between(p.start, p.end, live: s.live && i == s.parts.count - 1))
+                (Words.sub(p.sub, it) ?? L("整个任务"), s.parts.count == 1 ? "" : Words.between(p.start, p.end, live: s.live && i == s.parts.count - 1))
             }
         }
-        if let it { note = "\(Calendar.current.isDateInToday(d.day) ? "今天" : "这天")在这个任务上一共 \(AppModel.span(d.tasks[it.id] ?? 0))" }
+        if let it {
+            let all = AppModel.span(d.tasks[it.id] ?? 0)
+            note = Calendar.current.isDateInToday(d.day) ? L("今天在这个任务上一共 {1}", all) : L("这天在这个任务上一共 {1}", all)
+        }
         stint = s.live ? nil : s
     }
 
@@ -609,21 +629,22 @@ struct PopInfo {
     init(_ it: Item, _ r: Report, _ today: Date) {
         item = it
         let did = r.days.filter { $0.tasks[it.id] ?? 0 >= 60 }, last = r.days.last!.day, total = did.reduce(0) { $0 + $1.tasks[it.id]! }
-        func call(_ d: Date) -> String { d == today ? "今天" : r.days.count == 7 ? Words.weekday(d) : Words.date(d) }
-        func spaced(_ d: Date) -> String { d == today ? "今天" : " \(call(d)) " }
+        func call(_ d: Date) -> String { d == today ? L("今天〔句中〕") : r.days.count == 7 ? Dates.weekday(d) : Dates.day(d) }
+        func spaced(_ d: Date) -> String { d == today ? L("今天〔句中〕") : Words.pad(call(d)) }
+        let all = AppModel.span(total)
         switch r.days.count {
         case 1:
-            line = (last == today ? "今天" : "\(Words.date(last)) \(Words.weekday(last))，") + "一共 \(AppModel.span(total))"
-            note = Words.groups(r.days[0].stints.filter { $0.item == it.id && $0.counts }).map { g in Words.between(g) + (Words.stopped(g).isEmpty ? "" : "，" + Words.stopped(g)) }.joined(separator: "；")
+            line = last == today ? L("今天一共 {1}", all) : L("{1}，一共 {2}", Words.full(last), all)
+            note = Words.groups(r.days[0].stints.filter { $0.item == it.id && $0.counts }).map { g in Words.stopped(g).isEmpty ? Words.between(g) : L("{1}，{2}", Words.between(g), Words.stopped(g)) }.joined(separator: L("；"))
         case 7:
-            line = (last >= today ? "本周" : "这一周") + "一共 \(AppModel.span(total))"
-            note = "做了 \(did.count) 天：" + did.map { call($0.day) }.joined(separator: "、")
+            line = last >= today ? L("本周一共 {1}", all) : L("这一周一共 {1}", all)
+            note = L("做了 {1} 天：{2}", did.count, did.map { call($0.day) }.joined(separator: L("、")))
         default:
-            line = "最近 30 天一共 \(AppModel.span(total))"
-            note = did.count > 1 ? "做了 \(did.count) 天，从\(spaced(did[0].day))到\(spaced(did.last!.day))".trimmed : did.first.map { "只在\(spaced($0.day))做过" } ?? ""
+            line = L("最近 30 天一共 {1}", all)
+            note = did.count > 1 ? L("做了 {1} 天，从{2}到{3}", did.count, spaced(did[0].day), spaced(did.last!.day)).trimmed : did.first.map { L("只在{1}做过", spaced($0.day)) } ?? ""
         }
         let subs = r.subs(of: it.id)
-        if !(subs.count == 1 && Words.sub(subs[0].id, it) == nil) { parts = subs.map { (Words.sub($0.id, it) ?? "没分到子任务", AppModel.span($0.seconds)) } }
+        if !(subs.count == 1 && Words.sub(subs[0].id, it) == nil) { parts = subs.map { (Words.sub($0.id, it) ?? L("没分到子任务"), AppModel.span($0.seconds)) } }
     }
 }
 
@@ -643,7 +664,7 @@ private struct Poke<Label: View>: View {
             .onHover { hovering = $0 }
             .anchorPreference(key: TipKey.self, value: .bounds) { a in hovering && !shown ? tip.map { Tip(words: $0, at: a) } : nil }
             .popover(isPresented: $shown, arrowEdge: .bottom) { TaskPop(info: info(), acts: acts) { shown = false } }
-            .accessibilityLabel(tip.map { "\($0.title)，\($0.line)" } ?? info().item?.name ?? "")
+            .accessibilityLabel(tip.map { L("{1}，{2}", $0.title, $0.line) } ?? info().item?.name ?? "")
     }
 }
 
@@ -676,10 +697,10 @@ private struct TaskPop: View {
             let open = info.item.flatMap { acts.open($0.id) }
             if open != nil || info.stint != nil {
                 HStack {
-                    if let open { Button("打开任务") { close(); open() }.buttonStyle(PanelButton()).probe("pop.open") }
+                    if let open { Button(L("打开任务")) { close(); open() }.buttonStyle(PanelButton()).probe("pop.open") }
                     Spacer(minLength: 0)
                     if let s = info.stint { // 很少用，放在最下面
-                        Button("改结束时间") { close(); DispatchQueue.main.async { acts.fix(s) } }.buttonStyle(.plain).foregroundStyle(Look.dim).probe("pop.fix")
+                        Button(L("改结束时间")) { close(); DispatchQueue.main.async { acts.fix(s) } }.buttonStyle(.plain).foregroundStyle(Look.dim).probe("pop.fix")
                     }
                 }
             }
@@ -763,24 +784,26 @@ private struct FixSheet: View {
 
     var body: some View {
         let ok = ending < stint.end
+        let now = AppModel.span(ending.timeIntervalSince(stint.start)), less = AppModel.span(stint.end.timeIntervalSince(ending))
+        let result = !ok ? L("只能改短，填一个比原来早的时间") : Calendar.current.isDate(ending, inSameDayAs: stint.start) ? L("改后是 {1}，少算 {2}", now, less)
+            : L("到{1}结束，改后是 {2}，少算 {3}", Words.later(ending, than: stint.start), now, less)
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.system(size: 16, weight: .semibold)).lineLimit(2)
-                Text("\(Words.date(stint.start)) \(Words.clock(stint.start)) 开始，记到\(Words.later(stint.end, than: stint.start, pad: false))，共 \(AppModel.span(stint.seconds))")
+                Text(L("{1} 开始，记到{2}，共 {3}", "\(Dates.day(stint.start)) \(Words.clock(stint.start))", Words.later(stint.end, than: stint.start, tail: false), AppModel.span(stint.seconds)))
                     .font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim)
             }
             HStack {
-                Text("实际几点结束")
+                Text(L("实际几点结束"))
                 Spacer()
-                DatePicker("实际几点结束", selection: $at, displayedComponents: .hourAndMinute).labelsHidden().datePickerStyle(.stepperField).probe("fix.at")
+                DatePicker(L("实际几点结束"), selection: $at, displayedComponents: .hourAndMinute).labelsHidden().datePickerStyle(.stepperField).probe("fix.at")
             }
-            Text(ok ? (Calendar.current.isDate(ending, inSameDayAs: stint.start) ? "" : "到\(Words.later(ending, than: stint.start))结束，") + "改后是 \(AppModel.span(ending.timeIntervalSince(stint.start)))，少算 \(AppModel.span(stint.end.timeIntervalSince(ending)))" : "只能改短，填一个比原来早的时间")
-                .font(.system(size: 12)).monospacedDigit().foregroundStyle(ok ? Look.dim : Look.wait)
+            Text(result).font(.system(size: 12)).monospacedDigit().foregroundStyle(ok ? Look.dim : Look.wait).fixedSize(horizontal: false, vertical: true)
             HStack {
-                if let round = Self.round(stint) { Button("按一轮算") { at = round }.probe("fix.round") }
+                if let round = Self.round(stint) { Button(L("按一轮算")) { at = round }.probe("fix.round") }
                 Spacer()
-                Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).probe("fix.cancel")
-                Button("改好") { save(ending); dismiss() }.keyboardShortcut(.defaultAction).disabled(!ok).probe("fix.save")
+                Button(L("取消"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).probe("fix.cancel")
+                Button(L("改好")) { save(ending); dismiss() }.keyboardShortcut(.defaultAction).disabled(!ok).probe("fix.save")
             }
         }
         .padding(20).frame(width: 400).background(Look.page)
@@ -790,28 +813,35 @@ private struct FixSheet: View {
 // MARK: - 写法
 
 private enum Words {
-    static let loose = "没记到任务上"
+    static var loose: String { L("没记到任务上") }
 
     static func clock(_ d: Date) -> String {
         let c = Calendar.current.dateComponents([.hour, .minute], from: d)
         return "\(c.hour!):" + String(format: "%02d", c.minute!)
     }
 
-    static func date(_ d: Date) -> String {
-        let c = Calendar.current.dateComponents([.month, .day], from: d)
-        return "\(c.month!) 月 \(c.day!) 日"
+    /// 12 月 3 日 周三。中文里日期一直这么空着写，别的语言照各自的习惯
+    static func full(_ d: Date) -> String { Lang.current.isChinese ? Dates.day(d) + " " + Dates.weekday(d) : Dates.full(d) }
+
+    /// 3 点到 4 点，中文说上午下午，别的写 15:00–16:00
+    static func hour(_ h: Int) -> String {
+        guard Lang.current.isChinese else { return "\(h):00–\(h + 1):00" }
+        let part = h < 6 ? "凌晨" : h < 12 ? "上午" : h < 13 ? "中午" : h < 18 ? "下午" : "晚上"
+        return part + " " + L("{1} 点到 {2} 点", h > 12 ? h - 12 : h, (h + 1) % 12 == 0 ? 12 : (h + 1) % 12)
     }
 
-    static func weekday(_ d: Date) -> String { ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][Calendar.current.component(.weekday, from: d) - 1] }
+    /// 中文句子里，数字两边要空一格；别的语言，空格写在译文里
+    static func pad(_ s: String) -> String { Lang.current.isChinese ? " \(s) " : s }
 
     /// 同一天只写钟点：“ 20:00 ”；隔天的写“第二天 9:33 ”，更久的写日期
-    static func later(_ end: Date, than start: Date, pad: Bool = true) -> String {
+    static func later(_ end: Date, than start: Date, tail: Bool = true) -> String {
         let cal = Calendar.current
         let days = cal.dateComponents([.day], from: cal.startOfDay(for: start), to: cal.startOfDay(for: end)).day!
-        return (days == 0 ? " " : days == 1 ? "第二天 " : " \(date(end)) ") + clock(end) + (pad ? " " : "")
+        let text = days == 0 ? clock(end) : days == 1 ? L("第二天 {1}", clock(end)) : "\(Dates.day(end)) \(clock(end))"
+        return Lang.current.isChinese ? (days == 1 ? "" : " ") + text + (tail ? " " : "") : text
     }
 
-    static func between(_ start: Date, _ end: Date, live: Bool) -> String { "\(clock(start))–" + (live ? "现在" : later(end, than: start).trimmed) }
+    static func between(_ start: Date, _ end: Date, live: Bool) -> String { "\(clock(start))–" + (live ? L("现在") : later(end, than: start).trimmed) }
     static func between(_ s: Stint) -> String { between(s.start, s.end, live: s.live) }
 
     /// 中间停了不到 20 分钟的几段放在一起
@@ -826,7 +856,7 @@ private enum Words {
     /// 中间一共停了多久，没停就是空的
     static func stopped(_ g: [Stint]) -> String {
         let rest = zip(g, g.dropFirst()).reduce(0) { $0 + $1.1.start.timeIntervalSince($1.0.end) }
-        return rest >= 60 ? "中间停 \(AppModel.span(rest))" : ""
+        return rest >= 60 ? L("中间停 {1}", AppModel.span(rest)) : ""
     }
 
     static func sub(_ id: UUID?, _ it: Item?) -> String? { it?.subs.first { $0.id == id }?.name }
@@ -835,6 +865,6 @@ private enum Words {
     static func subs(_ s: Stint, _ it: Item?) -> String {
         guard it != nil else { return "" }
         var seen = Set<String>()
-        return s.parts.map { sub($0.sub, it) ?? "整个任务" }.filter { seen.insert($0).inserted }.joined(separator: "、")
+        return s.parts.map { sub($0.sub, it) ?? L("整个任务") }.filter { seen.insert($0).inserted }.joined(separator: L("、"))
     }
 }

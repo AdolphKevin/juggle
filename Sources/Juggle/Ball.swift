@@ -1,5 +1,6 @@
 import SwiftUI
 import JuggleCore
+import JuggleText
 
 /// 专注力图标：每行最左边都是它，一眼看出专注力在哪、离开别的多久了。
 /// 手里一次只有一个，红的；其余的越久没看越大，写着几轮没看
@@ -110,9 +111,9 @@ extension AppModel {
     /// 点一下专注力图标会怎样
     var playHint: String {
         switch state.phase {
-        case .running: return "专注：现在就换到它"
-        case .resting: return "专注：不休息了，马上开始"
-        case .overtime, .between, .ready: return "专注：马上开始"
+        case .running: return L("专注：现在就换到它")
+        case .resting: return L("专注：不休息了，马上开始")
+        case .overtime, .between, .ready: return L("专注：马上开始")
         }
     }
 

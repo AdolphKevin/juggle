@@ -156,8 +156,11 @@ Juggle 不认识、也不需要认识各家 Agent，只约定这几条命令：
 - `./release.sh`：再压成 `dist/Juggle.zip`，用来发 GitHub Release，只打包不上传
 - `swift run --scratch-path .build-check EngineCheck`：规则检查
 - `swift run --scratch-path .build-check SoundCheck [目录]`：提示音检查，给了目录就把声音导出成 WAV
+- `swift run --scratch-path .build-check TextCheck`：译文检查，哪一句漏翻、占位对不上都会列出来
 - `./hookcheck.sh`：接入命令和安装脚本的检查，用假的 Agent 进程和临时目录
 - `./selftest.sh`：界面自检，用独立数据，不碰正式数据
+
+界面文字在代码里直接写中文，外面套 `L(…)`；译文在 `Sources/JuggleText`，每种语言一个文件，加一句就要每个文件都补上。写法见 `Text.swift`。
 
 写给 Agent 的接入说明在 `Sources/JuggleHooks/Guide.swift`，登记在 `Connection.swift`，安装脚本是 `install.sh`。计时和 Agent 状态的规则在 `Sources/JuggleCore/Engine.swift`，子任务、番茄钟、日期和派活的规则在 `Tasks.swift`，专注报表的在 `Report.swift`。哪些数据可以给别的设备、两边都改了听谁的，在 `Shared.swift`；还没有接 iCloud。界面设计稿是 `docs/task-panel-design.html` 和 `docs/focus-report-design.html`。数据在 `~/Library/Application Support/Juggle/state.json`，不联网；旧格式第一次打开会升级，原样留在旁边的 `state-before-sync.json`。
 

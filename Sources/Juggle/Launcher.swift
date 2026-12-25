@@ -2,6 +2,7 @@ import AppKit
 import UniformTypeIdentifiers
 import JuggleCore
 import JuggleHooks
+import JuggleText
 
 /// 找一个终端来跑 `juggle start`，或者跳回已经开着的对话。启动本身不靠终端，见 Launch
 enum Launcher {
@@ -37,8 +38,8 @@ enum Launcher {
             let types = Bundle(url: app)?.infoDictionary?["CFBundleDocumentTypes"] as? [[String: Any]] ?? []
             return types.contains { $0["CFBundleTypeRole"] as? String == "Shell" }
         }
-        let usual = ws.urlForApplication(toOpen: type).map { "系统默认（\(name($0))）" } ?? "系统默认"
-        return [("", usual)] + (rex == nil ? [] : [("rex", "Rex")]) + shells.map { ($0.path, name($0)) } + [("copy", "不打开，只复制命令")]
+        let usual = ws.urlForApplication(toOpen: type).map { L("系统默认（{1}）", name($0)) } ?? L("系统默认")
+        return [("", usual)] + (rex == nil ? [] : [("rex", "Rex")]) + shells.map { ($0.path, name($0)) } + [("copy", L("不打开，只复制命令"))]
     }
 
     // MARK: 打开新对话
@@ -64,7 +65,7 @@ enum Launcher {
             }
         }
         // 不知道它开在哪，可能还开着；再开一个会两边同时写，所以只给命令
-        guard let command = Launch.resume(t.agent, session: t.id) else { throw Problem(message: "不知道这个对话开在哪里，请到 \(Connection.of(t.agent).title) 里找它。") }
+        guard let command = Launch.resume(t.agent, session: t.id) else { throw Problem(message: L("不知道这个对话开在哪里，请到 {1} 里找它。", Connection.of(t.agent).title)) }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("cd \(quote(t.dir)) && \(command)", forType: .string)
         return .copied
@@ -85,12 +86,12 @@ enum Launcher {
             copy(id)
             return .copied
         case "rex":
-            guard let rex else { throw Problem(message: "没找到 Rex。") }
+            guard let rex else { throw Problem(message: L("没找到 Rex。")) }
             // 开在同一个项目最近用的那个工作区里，找不到就用第一个
             let session = near.lazy.compactMap { inspect(rex, $0)?.session }.first ?? firstSession(rex)
             let args = session.map { ["run", "-s", $0, "--label", name] } ?? ["new", "Juggle"]
             let r = run(rex, args + ["-c", dir, "--json", "--", Home.tool.path, "start", id])
-            guard r.ok else { throw Problem(message: "Rex 没能打开新标签页：\(r.text.trimmed)") }
+            guard r.ok else { throw Problem(message: L("Rex 没能打开新标签页：{1}", r.text.trimmed)) }
             let made = json(r.out)
             let first = (made["initial_windows"] as? [[String: Any]])?.first
             if let block = ((made["block_ids"] ?? first?["block_ids"]) as? [String])?.first, let at = inspect(rex, block) {
@@ -98,7 +99,7 @@ enum Launcher {
             }
         case let app:
             guard run("/usr/bin/open", (app.isEmpty ? [] : ["-a", app]) + [Launch.opener.path]).ok else {
-                throw Problem(message: "没能打开终端，请到设置里换一个，或者选“只复制命令”。")
+                throw Problem(message: L("没能打开终端，请到设置里换一个，或者选“只复制命令”。"))
             }
         }
         return .opened

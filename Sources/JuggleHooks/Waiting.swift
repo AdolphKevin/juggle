@@ -1,4 +1,5 @@
 import Foundation
+import JuggleText
 
 /// 从存盘里读出来的子任务，给命令行用。只读；改动一律投进收件箱，由应用来改
 public struct Waiting {
@@ -37,7 +38,7 @@ public struct Waiting {
     public static func find(_ code: String, claimed: Bool = false) -> Result<Waiting, Problem> {
         let hits = (claimed ? load() : all()).filter { $0.id.uuidString.lowercased().hasPrefix(code.lowercased()) }
         if hits.count == 1 { return .success(hits[0]) }
-        return .failure(Problem(message: hits.isEmpty ? "没有编号是 \(code) 的子任务，可能已经被领走或收回。" : "编号 \(code) 对上了好几个，请多写几位：" + hits.map { $0.id.uuidString.lowercased() }.joined(separator: " ")))
+        return .failure(Problem(message: hits.isEmpty ? forAgent("没有编号是 {1} 的子任务，可能已经被领走或收回。", code) : forAgent("编号 {1} 对上了好几个，请多写几位：{2}", code, hits.map { $0.id.uuidString.lowercased() }.joined(separator: " "))))
     }
 
     /// 在项目目录或它的子目录里都算
@@ -57,11 +58,11 @@ public struct Waiting {
     public func unclaim() { Self.unclaim(id) }
     public static func unclaim(_ id: UUID) { try? FileManager.default.removeItem(at: Home.claims.appendingPathComponent(id.uuidString)) }
 
-    public var brief: String { "已领取。\n" + Self.brief(sub: name, task: task, note: note) }
+    public var brief: String { forAgent("已领取。") + "\n" + Self.brief(sub: name, task: task, note: note) }
 
     /// 交代给 Agent 的话
     public static func brief(sub: String, task: String, note: String) -> String {
-        "请完成这个子任务：\(sub)\n\n它属于任务：\(task)" + (note.isEmpty ? "" : "\n目前做到：\(note)")
-            + "\n\n只做这一个子任务。做完后停下来，最后一句写清结果，或者需要我决定什么。"
+        L("请完成这个子任务：{1}", sub) + "\n\n" + L("它属于任务：{1}", task) + (note.isEmpty ? "" : "\n" + L("目前做到：{1}", note))
+            + "\n\n" + L("只做这一个子任务。做完后停下来，最后一句写清结果，或者需要我决定什么。")
     }
 }

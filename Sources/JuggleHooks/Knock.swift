@@ -1,4 +1,5 @@
 import Foundation
+import JuggleText
 
 /// Agent 接入时投进收件箱的一条。不含你说的话，只含它停下时最后一句和对话标题。
 public struct Knock: Codable, Equatable {
@@ -79,6 +80,15 @@ public enum Home {
     /// 领取的凭据，一个子任务一份，谁先建出来算谁的
     public static var claims: URL { dir.appendingPathComponent("claims") }
     public static var tool: URL { dir.appendingPathComponent("bin/juggle") }
+
+    /// 应用正在用的语言
+    public static var language: Lang? {
+        get { (try? String(contentsOf: dir.appendingPathComponent("language"), encoding: .utf8)).flatMap { Lang(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines)) } }
+        set {
+            guard let newValue, newValue != language else { return }
+            try? newValue.rawValue.write(to: dir.appendingPathComponent("language"), atomically: true, encoding: .utf8)
+        }
+    }
 }
 
 public enum Inbox {

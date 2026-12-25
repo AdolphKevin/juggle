@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import JuggleText
 
 /// 顺着父进程往上看：是人在跟这个 Agent 说话，还是另一个 Agent 派它干活。
 public struct Lineage {
@@ -79,7 +80,7 @@ public struct Lineage {
 
     public var describe: String {
         steps.map { Self.kind($0) ?? "·" + ($0.path as NSString).lastPathComponent }.joined(separator: " < ")
-            + "\n被派来的：\(isDelegated)  脚本调用：\(isScripted)"
+            + "\n" + forAgent("被派来的：{1}  脚本调用：{2}", isDelegated, isScripted)
     }
 
     // MARK: 系统调用

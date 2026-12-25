@@ -1,10 +1,12 @@
 import AppKit
 import SwiftUI
 import JuggleCore
+import JuggleText
 
 /// 用浅色还是深色。默认跟着系统走
 enum Theme: String, CaseIterable {
-    case system = "跟随系统", light = "浅色", dark = "深色"
+    case system = "跟随系统", light = "浅色", dark = "深色" // 存盘用的就是这几个字，不能改
+    var title: String { L(rawValue) }
 
     static let key = "theme"
     static var choice: Theme { UserDefaults.standard.string(forKey: key).flatMap(Theme.init) ?? .system }
@@ -175,8 +177,9 @@ struct DialView: View {
 
     private var hint: String {
         let time = AppModel.span(dial.seconds)
-        if dial.live { return "正在进行，已专注 \(time)" }
-        return Days.name(Engine.day(dial.start)) + " " + Days.clock(dial.start) + "，专注 \(time)" + (dial.part >= 1 ? "，完整一轮" : "")
+        if dial.live { return L("正在进行，已专注 {1}", time) }
+        let at = Days.name(Engine.day(dial.start)) + " " + Days.clock(dial.start)
+        return dial.part >= 1 ? L("{1}，专注 {2}，完整一轮", at, time) : L("{1}，专注 {2}", at, time)
     }
 }
 
@@ -202,20 +205,19 @@ enum Days {
 
     static func name(_ day: String, now: Date = Date()) -> String {
         func near(_ n: Int) -> String { Engine.day(Calendar.current.date(byAdding: .day, value: n, to: now)!) }
-        if day == near(0) { return "今天" }
-        if day == near(1) { return "明天" }
-        if day == near(-1) { return "昨天" }
-        let p = day.split(separator: "-").compactMap { Int($0) }
-        guard p.count == 3 else { return day }
-        return (p[0] == Calendar.current.component(.year, from: now) ? "" : "\(p[0]) 年 ") + "\(p[1]) 月 \(p[2]) 日"
+        if day == near(0) { return L("今天") }
+        if day == near(1) { return L("明天") }
+        if day == near(-1) { return L("昨天") }
+        guard let date = Engine.dayDate(day) else { return day }
+        return Dates.day(date, year: !Calendar.current.isDate(date, equalTo: now, toGranularity: .year))
     }
 
     static func title(_ r: Repeat) -> String {
         switch r {
-        case .day: return "每天"
-        case .work: return "每个工作日"
-        case .week: return "每周"
-        case .month: return "每月"
+        case .day: return L("每天")
+        case .work: return L("每个工作日")
+        case .week: return L("每周")
+        case .month: return L("每月")
         }
     }
 
@@ -225,7 +227,7 @@ enum Days {
         if let d = it.due { parts.append(name(d, now: now)) }
         if let r = it.remind {
             let day = Engine.day(r)
-            parts.append((day == it.due ? "" : name(day, now: now) + " ") + clock(r) + " 提醒")
+            parts.append(L("{1} 提醒", (day == it.due ? "" : name(day, now: now) + " ") + clock(r)))
         }
         if let r = it.repeats { parts.append(title(r)) }
         return parts.joined(separator: " · ")

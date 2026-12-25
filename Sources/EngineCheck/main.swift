@@ -1,5 +1,8 @@
 import Foundation
 import JuggleCore
+import JuggleText
+
+Lang.current = .hans // 下面按中文核对
 
 var failed = 0, passed = 0
 func check(_ what: String, _ ok: Bool, _ got: @autoclosure () -> Any? = nil) {
