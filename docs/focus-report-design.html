@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Juggle 专注报表设计</title>
+<style>
+/* 颜色取自 Theme.swift 的 Look */
+:root { --desk: #dfdad7; --page: #fcfbfa; --side: #f7f5f4; --card: #fff; --cardOn: #fff1ed; --field: #f8f6f5; --chip: #f4f1ef; --picked: #fff; --line: #efeae7; --ink: #1d1d20; --dim: #6f6661; --red: #c23b26; --bar: #dd4b37; --gray: #cfc7c2; --run: #1f5f9e; --lift: 0 2px 10px rgba(107,70,54,.10); --float: 0 4px 16px rgba(107,70,54,.18); }
+[data-theme=dark] { color-scheme: dark; --desk: #3a3b41; --page: #0f0f14; --side: #1a1a20; --card: #1d1d24; --cardOn: #2b2527; --field: #26272e; --chip: #30313a; --picked: #30313a; --line: #30313a; --ink: #f0f0f3; --dim: #a0a0aa; --red: #ff6652; --bar: #e2614f; --gray: #5b5c67; --run: #7db8f2; --lift: none; --float: 0 4px 16px rgba(0,0,0,.35); }
+/* 任务的 20 个颜色，轮着用，一样明快；块的底色和字由它算出来：色相不变，深浅统一；黄色一带多给一点鲜艳，不然发土 */
+:root { --c1: #3b82f6; --c2: #fb8c3c; --c3: #12b886; --c4: #f06ba8; --c5: #f5b014; --c6: #8b5cf6; --c7: #14b5d0; --c8: #f4727f; --c9: #86c232; --c10: #5b6cf0; --c11: #f7a072; --c12: #17b3a3; --c13: #cf74e4; --c14: #e6c229; --c15: #38aef5; --c16: #e85d9b; --c17: #43bf6a; --c18: #a565ee; --c19: #8d9ab0; --c20: #8fa2fa; --fl: .93; --fc: .05; --fy: .045; --tl: .38; --tc: .11; }
+[data-theme=dark] { --c1: #5b9bff; --c2: #ff9f55; --c3: #34d0a0; --c4: #f984bb; --c5: #fbc02d; --c6: #a180ff; --c7: #35cbe2; --c8: #ff8a94; --c9: #9dd44c; --c10: #7b8aff; --c11: #ffb48c; --c12: #37cbbb; --c13: #dc8ff0; --c14: #eed04a; --c15: #5cc0fb; --c16: #f278b0; --c17: #5fd384; --c18: #b981fa; --c19: #a0abbe; --c20: #a6b5ff; --fl: .34; --fc: .065; --fy: .015; --tl: .9; --tc: .06; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 28px 16px 64px; background: var(--desk); color: var(--ink); font: 13px/1.5 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; border-radius: 9px; padding: 5px 11px; background: var(--chip); }
+button:disabled { opacity: .35; cursor: default; }
+button.primary { background: #c23b26; color: #fff; font-weight: 600; }
+:focus-visible { outline: 2px solid var(--run); outline-offset: 1px; }
+.small { font-size: 12px; color: var(--dim); }
+.wrap { width: 1080px; max-width: 100%; margin: 0 auto; display: grid; gap: 14px; }
+.cap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.cap h2 { margin: 0; font-size: 16px; }
+.cap .right { margin-left: auto; display: flex; gap: 8px; }
+.cap button { background: var(--card); }
+
+.win { position: relative; background: var(--page); border-radius: 12px; overflow: hidden; box-shadow: 0 10px 34px rgba(0,0,0,.25); display: grid; grid-template-columns: 176px minmax(0, 1fr); min-height: 840px; }
+nav { background: var(--side); padding: 36px 8px 8px; display: flex; flex-direction: column; gap: 2px; }
+nav div { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: 10px; }
+nav div.on { background: var(--picked); box-shadow: var(--lift); }
+nav .n { margin-left: auto; font-size: 12px; color: var(--dim); }
+nav hr { width: calc(100% - 20px); border: 0; border-top: 1px solid var(--line); margin: 8px 10px; }
+nav .gap { flex: 1; }
+main { padding: 40px 18px 92px; min-width: 0; display: grid; gap: 14px; align-content: start; }
+.card { background: var(--card); border-radius: 12px; box-shadow: var(--lift); padding: 18px 20px; }
+.card h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; } .card h3 .small { margin-left: 10px; font-weight: 400; }
+.none { text-align: center; padding: 56px 0; }
+
+.head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.head h1 { margin: 0; font-size: 21px; font-weight: 600; line-height: 1.3; }
+.seg { display: flex; padding: 2px; border-radius: 9px; background: var(--chip); }
+.seg button { background: none; border-radius: 7px; padding: 4px 12px; }
+.seg button[aria-pressed=true] { background: var(--card); box-shadow: 0 1px 3px rgba(0,0,0,.12); font-weight: 600; }
+[data-theme=dark] .seg button[aria-pressed=true] { background: #4a4b56; }
+.when { margin-left: auto; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.when .step { width: 26px; height: 26px; padding: 0; display: grid; place-items: center; }
+
+/* 四个数，下面小字是上一个同一时刻的 */
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 16px 8px; text-align: center; }
+.stats b { display: block; font-size: 20px; font-weight: 600; line-height: 1.4; color: var(--red); }
+.stats span { display: block; } .stats .small { margin-top: 2px; }
+.long { display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 20px; background: var(--cardOn); }
+.long div { flex: 1; }
+
+/* 花在哪：越长越久 */
+.row { display: grid; grid-template-columns: 190px minmax(0, 1fr) 92px; align-items: center; gap: 14px; min-height: 34px; }
+.row > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.row { width: 100%; padding: 0; background: none; border-radius: 6px; text-align: left; } button.row:hover { background: var(--field); }
+.row i { display: block; height: 14px; min-width: 4px; border-radius: 4px; background: var(--bar); }
+.row.gray i { background: var(--gray); } .row.gray > span:first-child { color: var(--dim); }
+.row > span:last-child { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.more { background: none; color: var(--dim); font-size: 12px; padding: 8px 0 0; }
+.fin { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+
+/* 几点在做什么 */
+.track { position: relative; align-self: stretch; }
+.track u { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.track .span { position: absolute; top: 0; height: 28px; min-width: 4px; padding: 8px 0 4px; background: none; border-radius: 4px; }
+.track .span::before { content: ""; display: block; height: 16px; border-radius: 4px; background: var(--bar); margin-right: 1px; }
+.track .span:hover::before { filter: brightness(1.12); }
+.track .at { position: absolute; top: 27px; font-size: 12px; line-height: 18px; white-space: nowrap; background: var(--card); font-variant-numeric: tabular-nums; pointer-events: none; }
+.track .tick { position: absolute; top: 0; transform: translateX(-50%); font-size: 12px; line-height: 18px; color: var(--dim); white-space: nowrap; }
+.track .at i { display: block; font-style: normal; line-height: 16px; color: var(--dim); }
+.row.time { min-height: 52px; align-items: start; } .row.time > span:first-child { padding-top: 6px; } .row.time.two { min-height: 68px; }
+.row.axis { min-height: 22px; } .row.axis u { display: none; }
+
+/* 每天多久：越高越久 */
+.days { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.day { display: grid; grid-template: 142px 24px / minmax(0, 1fr); justify-items: center; padding: 0; background: none; border-radius: 6px; font-size: 12px; line-height: 16px; }
+.day:not(:disabled):hover { background: var(--field); } .day:disabled { opacity: 1; }
+.day .up { width: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.day .num { white-space: nowrap; font-weight: 600; padding-bottom: 3px; } .day:nth-last-child(-n+2) .num.edge { align-self: flex-end; } .day:nth-child(-n+2) .num.edge { align-self: flex-start; }
+.day .fill { flex: none; width: min(28px, 66%); border-radius: 4px 4px 0 0; background: var(--bar); }
+.day .fill.zero { height: 2px; border-radius: 1px; background: var(--line); }
+.day .name { color: var(--dim); white-space: nowrap; padding-top: 6px; } .day .name.now { color: var(--ink); font-weight: 600; }
+
+/* 每周：和日历一样，一天一列，从上往下是钟点 */
+.cal { --gutter: 48px; }
+.cal .heads { display: grid; grid-template-columns: var(--gutter) repeat(7, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
+.cal .heads button { display: grid; align-content: start; justify-items: center; gap: 2px; padding: 4px 0 8px; background: none; border-radius: 6px 6px 0 0; white-space: nowrap; }
+.cal .heads button:not(:disabled):hover { background: var(--field); } .cal .heads button:disabled { opacity: 1; color: var(--dim); }
+.cal .heads .date { display: flex; align-items: center; gap: 5px; font-size: 14px; line-height: 24px; } .cal .heads b { font-weight: 400; }
+.cal .heads .now b { min-width: 24px; padding: 0 4px; border-radius: 12px; background: #c23b26; color: #fff; text-align: center; font-weight: 600; }
+.cal .hours { position: relative; display: grid; grid-template-columns: var(--gutter) repeat(7, minmax(0, 1fr)); margin-top: 8px; }
+.cal .hours u { position: absolute; left: var(--gutter); right: 0; height: 1px; background: var(--line); }
+.cal .hours .at { position: absolute; left: 0; width: calc(var(--gutter) - 8px); transform: translateY(-50%); text-align: right; font-size: 11px; line-height: 14px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.cal .col { position: relative; border-left: 1px solid var(--line); } .cal .col.off { background: var(--field); }
+.cal .col .small { position: absolute; top: 8px; left: 0; right: 0; text-align: center; font-size: 11px; }
+.ev { position: absolute; left: 2px; right: 3px; min-height: 3px; padding: 0 4px 0 8px; overflow: hidden; border-radius: 4px; text-align: left; font-size: 11px; line-height: 14px; --f: oklch(from var(--c) calc(var(--fl) + .025 * max(0, 1 - max(h - 92, 92 - h) / 30)) min(calc(var(--fc) + var(--fy) * max(0, 1 - max(h - 92, 92 - h) / 30)), c * .6) h); background: linear-gradient(90deg, var(--c) 3px, var(--f) 3px); color: oklch(from var(--c) var(--tl) min(var(--tc), c * .7) h); }
+.ev:hover { --f: color-mix(in oklab, var(--c) 32%, var(--card)); }
+.ev { display: flex; flex-direction: column; justify-content: flex-start; padding-top: 3px; } .ev.low { padding-top: 0; line-height: 12px; } .ev span { flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ev span + span { white-space: normal; opacity: .75; }
+.cal .nowline { position: absolute; left: var(--gutter); right: 0; height: 1px; background: var(--red); opacity: .3; pointer-events: none; }
+.cal .col .nowline { left: 0; height: 2px; margin-top: -.5px; opacity: 1; } .cal .col .nowline::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+.cal .hours .at.now { z-index: 1; width: auto; left: 2px; padding: 1px 5px; border-radius: 5px; background: #c23b26; color: #fff; font-weight: 600; }
+
+.dock { position: absolute; left: calc(176px + (100% - 176px) / 2); bottom: 16px; transform: translateX(-50%); width: 440px; height: 56px; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--float); }
+.dock b { font-size: 19px; font-weight: 600; color: var(--red); } .dock div { flex: 1; line-height: 1.4; }
+
+#tip { position: fixed; z-index: 9; pointer-events: none; padding: 6px 10px; border-radius: 9px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--float); font-size: 12px; visibility: hidden; }
+#tip b { display: block; font-size: 13px; font-weight: 600; } #tip div { color: var(--dim); }
+#pop { position: fixed; inset: auto; margin: 0; width: 280px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); box-shadow: var(--float); }
+#pop > b { display: block; font-size: 15px; font-weight: 600; }
+#pop .parts { margin: 10px 0; padding: 6px 0; border: solid var(--line); border-width: 1px 0; } #pop .part { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; } #pop .part .small { white-space: nowrap; }
+#pop .acts { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; } #pop .plain { background: none; color: var(--dim); padding: 5px 0; }
+dialog { width: 400px; border: 0; border-radius: 16px; padding: 20px; background: var(--card); color: var(--ink); box-shadow: 0 18px 50px rgba(0,0,0,.4); }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+dialog form { display: grid; gap: 14px; } dialog h2 { margin: 0; font-size: 16px; }
+dialog label { display: flex; align-items: center; justify-content: space-between; }
+dialog input { border: 0; border-radius: 9px; background: var(--field); padding: 7px 10px; }
+dialog .btns { display: flex; gap: 8px; justify-content: flex-end; } dialog .btns :first-child { margin-right: auto; }
+.notes ul { margin: 0; padding-left: 18px; } .notes li { margin: 4px 0; }
+@media (max-width: 900px) { .win { grid-template-columns: minmax(0, 1fr); } .win nav { display: none; } .dock { left: 50%; width: calc(100% - 36px); } .row { grid-template-columns: 104px minmax(0, 1fr) 84px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="cap"><h2>专注报表</h2><span>可以直接点着试。数据都是示例，现在固定为 12 月 25 日 周五 16:40。</span>
+    <span class="right"><button id="age">看刚用三天的样子</button><button id="theme">看深色</button></span></div>
+
+  <div class="win">
+    <nav id="nav" aria-label="分类"></nav>
+    <main>
+      <div class="head"><h1>专注报表</h1><div class="seg" id="seg" role="group" aria-label="看多长"></div><div class="when" id="when"></div></div>
+      <div id="body" style="display:contents"></div>
+    </main>
+    <div class="dock"><b id="left"></b><div><span id="dockName"></span><br><span class="small" id="dockItem"></span></div><button>提前结束</button></div>
+  </div>
+
+  <div class="card notes"><h3>规则</h3><ul>
+    <li>专注时长、完整番茄钟，和任务面板上的“今天专注”“今天完整”是同一个数。点“今天专注”就打开当天的报表，任务面板和菜单栏小窗里都行。</li>
+    <li>最长一段：一直在同一个任务上、中间没停；在它的子任务之间来回不算断开。换任务：同一轮里换到别的任务才算，停留不到一分钟的不算。</li>
+    <li>小字是上一个同一时刻的数：今天 16:40 比昨天 16:40，周五比上周五。之前没有完整记录就不写。平均只除以有专注的日子。</li>
+    <li>“没记到任务上”是早先只记了总数的、任务已经删掉的，或者完成一个任务后还没选下一个、计时没停的那一会儿。单列出来，各行加起来才等于总数。这些时间走满的轮，也算进完整番茄钟。</li>
+    <li>忘了结束的提醒：在同一个任务上连续计时满 2 小时，而且已经结束了。换任务、休息、电脑睡着都算断开；点过“没忘”的那一段不再提醒。一次最多列 3 条，处理完再补上来。</li>
+    <li>几点在做什么：先做的任务在上面。每一段下面写着从几点到几点；离得近写不下的，合起来写一个，下面注明中间停了多久，不会漏掉哪一段；每一段的准确时间鼠标停上去看；点一下弹出这一段先后在做哪几个子任务，能打开这个任务，也能改结束时间。</li>
+    <li>每周和日历一样看。每个任务一个颜色，20 个轮着用，发完从头再来；领到就存下来，换一周、合并了别的设备的记录都不变。下面“花在哪”的横条用同一个颜色。十来分钟以下的块写不下名字，鼠标停上去看。点一块看那一段，点日期去那天。跨过零点的接着往下画，最多画到凌晨 2 点。</li>
+    <li>点任务看任务：在哪几个子任务上各花了多久、哪几天做过，能打开这个任务。点日期或某一天的柱子，才去那天的每日报表。</li>
+    <li>改结束时间只能改短。那一段里多数出来的轮次一起去掉，“几轮没看”才对得上。两台设备上改得不一样，取短的。改完当场能撤销。改过的那一段不再问是不是忘了结束。</li>
+    <li>完成的任务一直留着，报表才认得名字；“已完成”那一栏照旧只列最近 7 天，从报表里打开更早的，才把它也列出来。</li>
+  </ul></div>
+</div>
+
+<div id="tip" role="status"></div>
+<div id="pop" popover aria-label="具体在做什么"></div>
+<dialog id="fix" aria-labelledby="fixName"><form method="dialog">
+  <div><h2 id="fixName"></h2><span class="small" id="fixLine"></span></div>
+  <label>实际几点结束<input type="time" id="fixAt" required></label>
+  <span class="small" id="fixHint"></span>
+  <div class="btns"><button type="button" id="fixRound"></button><button type="button" id="fixCancel">取消</button><button class="primary" value="ok" id="fixOk">改好</button></div>
+</form></dialog>
+
+<script>
+const $ = (id) => document.getElementById(id);
+// 文字一律走 textContent
+const el = (tag, cls, text, ...kids) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  e.append(...kids);
+  return e;
+};
+const svg = (d, size, attrs = 'fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"') => {
+  const t = document.createElement('template');
+  t.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 16 16" aria-hidden="true" ${attrs}><path d="${d}"/></svg>`;
+  return t.content.firstChild;
+};
+
+// ==== 规则 ==== 只用这几样数据：每一段专注、早先每天的总数、任务的名字
+const MIN = 60e3, HOUR = 36e5;
+const dawn = (t) => new Date(t).setHours(0, 0, 0, 0);
+const plus = (t, n) => { const d = new Date(t); d.setDate(d.getDate() + n); return +d; };
+const LONG = 2 * HOUR; // 在同一个任务上连续计时满这么久、而且已经结束了，就提醒看一眼是不是忘了结束
+
+/// 一天的报表。until：只算到这一刻，用来跟上一个同一时刻比
+function dayReport(db, day, until = db.now) {
+  const next = plus(day, 1), rounds = new Map(), tasks = new Map(), stints = [], hours = Array(24).fill(0);
+  let covered = -Infinity, old = 0, fresh = 0;
+  for (const f of db.focuses) {
+    if (f.start < day || f.start >= next || f.start >= until) continue;
+    const end = Math.min(f.start + f.ms, until), start = Math.max(f.start, covered); // 重叠的时间只算一遍，归先开始的
+    const lap = rounds.get(f.round) ?? { ms: 0, length: f.length };
+    rounds.set(f.round, { ...lap, ms: lap.ms + end - f.start });
+    if (end <= start) continue;
+    covered = end;
+    if (f.start <= db.logUntil) old += end - start; else fresh += end - start;
+    tasks.set(f.item, (tasks.get(f.item) ?? 0) + end - start);
+    for (let a = start; a < end;) {
+      const h = new Date(a).getHours(), b = Math.min(end, new Date(a).setHours(h + 1, 0, 0, 0));
+      hours[h] += b - a;
+      a = b;
+    }
+    // 一口气：同一轮、同一个任务、中间没停
+    const p = stints.at(-1);
+    if (p && p.item === f.item && p.round === f.round && start - p.end < 2000) {
+      p.end = end; p.last = f; p.live = f.live;
+      if (p.parts.at(-1).sub === f.sub) p.parts.at(-1).end = end; else p.parts.push({ sub: f.sub, start, end });
+    } else stints.push({ item: f.item, round: f.round, start, end, last: f, live: f.live, parts: [{ sub: f.sub, start, end }] });
+  }
+  // 同一轮里换到别的任务才算换；停留不到一分钟的是误点
+  let prev = null, switches = 0;
+  for (const s of stints.filter((s) => s.end - s.start >= MIN)) {
+    if (prev && prev.round === s.round && prev.item !== s.item) switches += 1;
+    prev = s;
+  }
+  const log = until >= next || until >= db.now ? db.log.get(day) ?? 0 : 0;
+  const total = Math.max(log, old) + fresh;
+  return { day, total, tasks, stints, switches, hours, loose: total - old - fresh,
+    fulls: [...rounds.values()].reduce((n, r) => n + Math.floor((r.ms + 500) / r.length), 0),
+    longest: Math.max(0, ...stints.map((s) => s.end - s.start)),
+    onlyTotal: log > 0 && !stints.length }; // 早先的日子只记了总数，别的都不知道
+}
+
+/// 几天的合在一起。一周、30 天都是它
+function report(db, from, count, until = db.now) {
+  const days = Array.from({ length: count }, (_, i) => dayReport(db, plus(from, i), until)), tasks = new Map();
+  for (const d of days) for (const [id, ms] of d.tasks) tasks.set(id, (tasks.get(id) ?? 0) + ms);
+  const sum = (k) => days.reduce((n, d) => n + d[k], 0);
+  return { days, tasks, total: sum('total'), loose: sum('loose'), fulls: sum('fulls'), switches: sum('switches'), longest: Math.max(...days.map((d) => d.longest)), busy: days.filter((d) => d.total >= MIN).length,
+    hours: Array.from({ length: 24 }, (_, h) => days.reduce((n, d) => n + d.hours[h], 0)),
+    done: db.done.filter((d) => d.at >= from && d.at < plus(from, count)).sort((a, b) => b.at - a.at) };
+}
+// ==== 规则到此 ====
+
+// ---- 示例数据 ----
+const at = (m, d, h = 0, mi = 0) => +new Date(2026, m - 1, d, h, mi);
+const NOW = at(12, 25, 16, 40), TODAY = dawn(NOW);
+const NAMES = {
+  metrics: ['metrics', { m1: '整理发版清单', m2: '补上接口层测试', m3: '和数据组确认口径' }],
+  kb: ['kb-unanswered', { k1: '导出没答上来的问题', k2: '给每一类补一篇知识' }],
+  design: ['给同事整理设计', {}], price: ['回复供应商报价', {}], cron: ['清理旧的定时任务', { c1: '列出还在跑的' }],
+  go: ['升级 Go 版本', { g1: '改掉不兼容的写法', g2: '跑一遍全部测试' }], qa: ['客服质检规则', { q1: '定评分口径', q2: '抽 50 条核对' }],
+  onboard: ['新人上手文档', {}], cost: ['排查账单上涨', { b1: '按服务拆开看' }], login: ['登录页偶发白屏', {}],
+  plan: ['写明年计划', {}], search: ['搜索结果去重', { s1: '改排序', s2: '补用例' }], export: ['导出改成异步', { e1: '接口', e2: '前端进度条' }],
+};
+const DONE = [['price', at(12, 25, 15, 5)], ['design', at(12, 25, 11, 52)], ['cron', at(12, 23, 17, 20)], ['go', at(12, 22, 18, 5)], ['qa', at(12, 17, 16, 30)], ['login', at(12, 15, 11, 40)],
+  ['cost', at(12, 9, 18, 0)], ['onboard', at(12, 4, 17, 10)], ['export', at(11, 27, 18, 20)], ['search', at(11, 13, 17, 0)]].map(([item, t]) => ({ item, at: t }));
+// 每个任务在哪几天有活、分量多重
+const LIVES = [['search', 0, 17, 3], ['export', 10, 31, 3], ['onboard', 20, 38, 1], ['cost', 32, 43, 2], ['login', 46, 49, 2], ['qa', 36, 51, 3], ['go', 48, 56, 3], ['plan', 30, 59, 1], ['cron', 54, 57, 1], ['metrics', 47, 59, 3], ['kb', 52, 59, 2]];
+
+function seeded(n) { return () => { n = (n + 0x6d2b79f5) | 0; let t = Math.imul(n ^ (n >>> 15), 1 | n); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+let ids = 0;
+const focus = (round, item, sub, start, min, live = false) => ({ id: ++ids, round, item, sub, start, ms: min * MIN, length: 25 * MIN, live });
+/// 一轮：几点开始，依次在哪个任务上做了几分钟
+function lap(start, ...parts) {
+  const round = ++ids;
+  return parts.map(([item, sub, min, live]) => { const f = focus(round, item, sub, start, min, live); start += f.ms; return f; });
+}
+const today = () => [
+  ...lap(at(12, 25, 9, 41), ['metrics', 'm1', 25]), ...lap(at(12, 25, 10, 14), ['metrics', 'm1', 11], ['kb', 'k1', 4], ['metrics', 'm2', 15]),
+  ...lap(at(12, 25, 10, 52), ['metrics', 'm2', 25]), ...lap(at(12, 25, 11, 30), ['design', null, 22]), ...lap(at(12, 25, 13, 48), ['kb', 'k2', 50]),
+  ...lap(at(12, 25, 14, 49), ['kb', 'k2', 10], ['price', null, 6], ['kb', 'k2', 9]), ...lap(at(12, 25, 15, 24), ['metrics', 'm1', 25]), ...lap(at(12, 25, 16, 32), ['metrics', 'm1', 8, true]),
+];
+function twoMonths() {
+  const rnd = seeded(20261225), out = [], first = plus(TODAY, -59);
+  for (let i = 0; i < 59; i++) {
+    const day = plus(first, i), wd = new Date(day).getDay(), off = wd === 0 || wd === 6;
+    if (off && rnd() < .68) continue;
+    const alive = LIVES.filter(([, a, b]) => i >= a && i <= b);
+    const pick = () => { let n = rnd() * alive.reduce((s, l) => s + l[3], 0); for (const l of alive) if ((n -= l[3]) <= 0) return l[0]; return alive[0][0]; };
+    const sub = (id) => { const s = Object.keys(NAMES[id][1]); return s.length && rnd() < .8 ? s[Math.floor(rnd() * s.length)] : null; };
+    const blocks = off ? [[14.5, 14.5 + 1 + rnd() * 2]] : [[9.3 + rnd() * .7, 11.9], [13.6 + rnd() * .5, 17.4 + rnd() * 1.4], ...(rnd() < .28 && i !== 58 ? [[20 + rnd(), 21.4 + rnd()]] : [])];
+    for (const [a, b] of blocks) {
+      let t = day + a * HOUR, main = pick();
+      while (t < day + b * HOUR) {
+        if (rnd() < .4) main = pick();
+        const x = rnd(), len = Math.round(x < .2 ? 8 + rnd() * 14 : x < .7 ? 25 : 26 + rnd() * 30), other = pick();
+        const parts = other !== main && len > 12 && rnd() < .5 ? [[main, sub(main), Math.round(len * .5)], [other, sub(other), Math.round(len * .2)], [main, sub(main), len - Math.round(len * .5) - Math.round(len * .2)]] : [[main, sub(main), len]];
+        out.push(...lap(t, ...parts));
+        t += (len + 6 + rnd() * (rnd() < .2 ? 50 : 14)) * MIN;
+      }
+    }
+  }
+  out.push(...lap(at(12, 24, 19, 33), ['metrics', 'm3', 840])); // 走的时候忘了结束，到第二天早上才发现
+  return out;
+}
+const DBS = {
+  long: { now: NOW, focuses: [...twoMonths(), ...today()], log: new Map(), logUntil: -Infinity, since: plus(TODAY, -59), done: DONE },
+  // 刚用三天：第一天只记了总数，第二天有一部分没记到任务上
+  short: { now: NOW, focuses: [...lap(at(12, 24, 11, 14), ['metrics', 'm3', 25]), ...lap(at(12, 24, 11, 49), ['metrics', 'm3', 25]), ...lap(at(12, 24, 14, 2), ['kb', null, 17], ['metrics', 'm3', 8]), ...lap(at(12, 24, 15, 7), ['metrics', 'm3', 52]),
+    ...lap(at(12, 24, 18, 7), ['kb', 'k1', 6], ['metrics', 'm2', 3], ['kb', 'k1', 16]), ...today()], log: new Map([[at(12, 23), 80 * MIN], [at(12, 24), 188 * MIN]]), logUntil: at(12, 24, 17, 42), since: at(12, 23), done: DONE.filter((d) => d.at >= at(12, 23)) },
+};
+Object.values(DBS).forEach((d) => d.focuses.sort((a, b) => a.start - b.start));
+
+// ---- 界面 ----
+let db = DBS.long, mode = 'day', day = TODAY, all = false, undo = null;
+const fine = new Set(); // 点过“没忘”的，不再提醒
+const WD = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const wd = (t) => WD[new Date(t).getDay()], md = (t) => `${new Date(t).getMonth() + 1} 月 ${new Date(t).getDate()} 日`;
+const clock = (t) => { const d = new Date(t); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const span = (ms) => { const m = Math.floor(ms / MIN + 1e-6); return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时${m % 60 ? ` ${m % 60} 分` : ''}`; };
+const nameOf = (item, sub) => { const [n, subs] = NAMES[item]; return sub ? `${n} / ${subs[sub]}` : n; };
+const monday = (t) => plus(dawn(t), -((new Date(t).getDay() + 6) % 7));
+const hourName = (h) => (h < 6 ? '凌晨' : h < 12 ? '上午' : h < 13 ? '中午' : h < 18 ? '下午' : '晚上') + ` ${h > 12 ? h - 12 : h} 点`;
+
+function range() {
+  if (mode === 'day') return { from: day, count: 1, back: -1 };
+  if (mode === 'week') return { from: monday(day), count: 7, back: -7 };
+  return { from: plus(TODAY, -29), count: 30, back: -30 };
+}
+
+/// 最上面四个数。只列事实，不标好坏，不打分
+function stats(r, before, now) {
+  const than = { day: now ? '昨天这时' : '前一天', week: now ? '上周这时' : '前一周', month: '再前 30 天' }[mode];
+  const known = r.days.some((d) => !d.onlyTotal), comparable = before && !before.days.some((d) => d.onlyTotal);
+  const cell = (value, name, old) => el('div', '', '', el('b', '', value), el('span', '', name), ...(before ? [el('span', 'small', old ? `${than} ${old}` : '')] : []));
+  return el('section', 'card stats', '',
+    cell(span(r.total), '专注时长', before && span(before.total)),
+    cell(known ? `${r.fulls} 轮` : '—', '完整番茄钟', comparable && `${before.fulls} 轮`),
+    cell(known ? span(r.longest) : '—', '最长一段', comparable && span(before.longest)),
+    cell(known ? `${r.switches} 次` : '—', '换任务', comparable && `${before.switches} 次`));
+}
+
+/// 有一段走得特别久：说出事实，改不改由人定
+function longs(r) {
+  const out = [], line = (text, ...acts) => el('div', 'card long', '', el('div', '', text), ...acts.map(([name, onclick]) => { const b = el('button', '', name); b.onclick = onclick; return b; }));
+  for (const d of r.days) for (const s of d.stints.filter((s) => s.end - s.start >= LONG && !s.live && !fine.has(s.last.id)))
+    out.push(line(`${md(s.start)} ${clock(s.start)} 开始的专注，到${dawn(s.end) > d.day ? '第二天' : ''} ${clock(s.end)} 才结束，共 ${span(s.end - s.start)}。是忘了结束吗？`, ['没忘', () => { fine.add(s.last.id); render(); }], ['改结束时间', () => fix(s.last)]));
+  if (undo && undo.f.start >= r.days[0].day && undo.f.start < plus(r.days.at(-1).day, 1))
+    out.unshift(line(`已改成 ${clock(undo.f.start + undo.f.ms)} 结束，少算 ${span(undo.ms - undo.f.ms)}。`, ['撤销', () => { undo.f.ms = undo.ms; undo = null; render(); }]));
+  return out;
+}
+
+/// 几点在做什么：一行一个任务，先做的在上面。色块下面直接写从几点到几点
+const BREAK = 20 * MIN; // 中间停了不到这么久的几段放在一起
+const groups = (list) => list.reduce((out, s) => {
+  const g = out.at(-1);
+  if (g && s.start - g.end <= BREAK) Object.assign(g, { rest: g.rest + s.start - g.end, end: s.end, live: s.live, all: [...g.all, s] }); else out.push({ start: s.start, end: s.end, live: s.live, rest: 0, all: [s] });
+  return out;
+}, []);
+const between = (s) => `${clock(s.start)}–${s.live ? '现在' : (dawn(s.end) > dawn(s.start) ? '第二天 ' : '') + clock(s.end)}`;
+const pen = document.createElement('canvas').getContext('2d'), wide = (s) => { pen.font = `12px ${getComputedStyle(document.body).fontFamily}`; return pen.measureText(s).width + 6; };
+const stopped = (g) => (g.rest >= MIN ? `中间停 ${span(g.rest)}` : ''), broad = (g) => Math.max(wide(between(g)), wide(stopped(g)));
+function clockwise(d) {
+  const list = d.stints.filter((s) => s.end - s.start >= MIN), rows = new Map(); // 不到一分钟的是误点，不画
+  if (!list.length) return null;
+  for (const s of list) rows.set(s.item, [...(rows.get(s.item) ?? []), s]);
+  const from = new Date(list[0].start).setMinutes(0, 0, 0), to = Math.max(from + 6 * HOUR, Math.ceil(Math.max(...list.map((s) => s.end)) / HOUR) * HOUR);
+  const width = document.querySelector('main').clientWidth - 104 - (innerWidth <= 900 ? 188 : 282), px = (ms) => (ms / (to - from)) * width, x = (t) => ((t - from) / (to - from)) * 100 + '%';
+  const step = [1, 2, 3, 6].find((n) => px(n * HOUR) >= 46) ?? 6, ticks = [];
+  for (let t = from; t <= to; t += step * HOUR) ticks.push(t);
+  const line = (name, ...marks) => {
+    const n = el('span', '', name), track = el('div', 'track', '', ...ticks.map((t) => { const u = el('u'); u.style.left = x(t); return u; }), ...marks);
+    n.title = name;
+    return el('div', 'row time', '', n, track, el('span'));
+  };
+  const axis = ticks.map((t, i) => { const k = el('span', 'tick', `${i && dawn(t) !== dawn(ticks[i - 1]) ? '第二天 ' : ''}${new Date(t).getHours()} 点`); k.style.left = x(t); return k; });
+  const body = [...rows].map(([id, all]) => {
+    const marks = [];
+    for (const s of all) {
+      const b = el('button', 'span');
+      b.style.left = x(s.start); b.style.width = (px(s.end - s.start) / width) * 100 + '%';
+      b.onclick = () => look(b, s, d);
+      marks.push(tip(b, `${between(s)}，${span(s.end - s.start)}`, s.parts.map((p) => subOf(id, p.sub)).filter((n, i, all) => all.indexOf(n) === i).join('、')));
+    }
+    // 写在色块下面，左边对齐。每一段都要写到：写得下就各写各的；离得近、写不下的并成一个，第二行注明中间停了多久。前一个还没写完就往右让一点，要让太多就并进前一个
+    const left = (s) => px(s.start - from), write = (text, at, note) => { const t = el('span', 'at', text, ...(note ? [el('i', '', note)] : [])); t.style.left = (at / width) * 100 + '%'; marks.push(t); }, spots = [];
+    for (const g of groups(all)) {
+      const p = spots.at(-1), taken = p ? p.at + broad(p) : 0;
+      if (taken - left(g) > 30) Object.assign(p, { rest: p.rest + g.start - p.end + g.rest, end: g.end, live: g.live, all: [...p.all, ...g.all] }); else spots.push({ ...g, at: Math.max(left(g), taken) });
+    }
+    spots.forEach((g, i) => {
+      const next = spots[i + 1]?.at ?? Infinity, end = (s) => left(s) + wide(between(s));
+      if (g.at === left(g) && end(g.all.at(-1)) <= next && g.all.slice(1).every((s, k) => end(g.all[k]) <= left(s))) g.all.forEach((s) => write(between(s), left(s)));
+      else write(between(g), g.at, stopped(g));
+    });
+    const row = line(nameOf(id), ...marks);
+    row.classList.toggle('two', marks.some((m) => m.querySelector('i')));
+    return row;
+  });
+  const top = line('', ...axis);
+  top.classList.add('axis');
+  return el('section', 'card', '', el('h3', '', '几点在做什么'), top, ...body);
+}
+
+const subOf = (item, sub) => (sub ? NAMES[item][1][sub] : '整个任务');
+/// 点任务、点红块弹出来的都是它：哪个任务、多久、具体在做什么
+function show(node, item, line, parts, note, edit) {
+  const act = (name, onclick) => { const b = el('button', '', name); b.onclick = onclick; return b; };
+  const open = act('打开任务', () => { open.replaceWith(el('span', 'small', '应用里会打开它的详情')); });
+  const acts = el('div', 'acts', '', open);
+  if (edit) { const b = act('改结束时间', () => { $('pop').hidePopover(); edit(); }); b.className = 'plain'; acts.append(b); } // 很少用，放在最下面
+  $('pop').replaceChildren(el('b', '', nameOf(item)), el('div', '', line),
+    ...(parts.length ? [el('div', 'parts', '', ...parts.map(([name, time]) => el('div', 'part', '', el('span', '', name), el('span', 'small', time))))] : []), ...(note ? [el('div', 'small', note)] : []), acts);
+  $('tip').style.visibility = 'hidden';
+  $('pop').showPopover();
+  const r = node.getBoundingClientRect(), t = $('pop').getBoundingClientRect();
+  $('pop').style.left = Math.max(8, Math.min(innerWidth - t.width - 8, r.left + r.width / 2 - t.width / 2)) + 'px';
+  $('pop').style.top = Math.max(8, r.bottom + t.height + 8 < innerHeight ? r.bottom + 4 : r.top - t.height - 4) + 'px';
+}
+
+/// 点红块：这一段先后在做哪几个子任务
+function look(node, s, d) {
+  const parts = s.parts.length === 1 && !s.parts[0].sub ? [] : s.parts.map((p, i) => [subOf(s.item, p.sub), s.parts.length > 1 ? between({ ...p, live: s.live && i === s.parts.length - 1 }) : '']);
+  show(node, s.item, `${between(s)}，${span(s.end - s.start)}`, parts, `${d.day === TODAY ? '今天' : '这天'}在这个任务上一共 ${span(d.tasks.get(s.item))}`, s.live ? null : () => fix(s.last));
+}
+
+/// 在它的哪几个子任务上各花了多久。没分到的记在 '' 上
+function subsOf(days, item) {
+  const out = new Map();
+  for (const d of days) for (const s of d.stints) if (s.item === item) for (const p of s.parts) out.set(p.sub ?? '', (out.get(p.sub ?? '') ?? 0) + p.end - p.start);
+  return new Map([...out].filter(([, ms]) => ms >= MIN).sort((a, b) => b[1] - a[1]));
+}
+
+/// 点任务：各子任务多久，哪几天做过；只看一天的，写从几点到几点
+function about(node, days, item) {
+  const subs = subsOf(days, item), did = days.filter((d) => (d.tasks.get(item) ?? 0) >= MIN), one = days.length === 1, today = days.at(-1).day === TODAY;
+  const when = one ? groups(days[0].stints.filter((s) => s.item === item && s.end - s.start >= MIN)).map((g) => between(g) + (stopped(g) && `，${stopped(g)}`)).join('；')
+    : days.length === 7 ? `做了 ${did.length} 天：${did.map((d) => (d.day === TODAY ? '今天' : wd(d.day))).join('、')}`
+    : did.length > 1 ? `做了 ${did.length} 天，从 ${md(did[0].day)}到${did.at(-1).day === TODAY ? '今天' : ` ${md(did.at(-1).day)}`}` : `只在${did[0].day === TODAY ? '今天' : ` ${md(did[0].day)}`}做过`;
+  const who = one ? (today ? '今天' : `${md(days[0].day)} ${wd(days[0].day)}，`) : days.length === 7 ? (days.at(-1).day >= TODAY ? '本周' : '这一周') : '最近 30 天';
+  show(node, item, `${who}一共 ${span(did.reduce((n, d) => n + d.tasks.get(item), 0))}`, subs.size === 1 && subs.has('') ? [] : [...subs].map(([id, ms]) => [id ? subOf(item, id) : '没分到子任务', span(ms)]), when);
+}
+
+const finished = (r) => (r.done.length ? [el('p', 'fin', `完成了 ${r.done.length} 个任务：${r.done.map((d) => nameOf(d.item)).join('、')}`)] : []);
+
+/// 花在哪：按时间从多到少，越长越久
+function where(r, color = () => '') { // 每周里横条用任务自己的颜色，和日历上对得上
+  const order = [...r.tasks].filter(([, ms]) => ms >= MIN).sort((a, b) => b[1] - a[1]), max = 6;
+  const shown = all || order.length <= max + 1 ? order : order.slice(0, max), rest = order.slice(shown.length);
+  const others = rest.reduce((n, [, ms]) => n + ms, 0), top = Math.max(...order.map(([, ms]) => ms), others, r.loose); // 其余的合起来可能比第一名还久
+  const row = (name, ms, cls, onclick, paint = '') => { const i = el('i'), n = el('span', '', name); n.title = name; i.style.width = (ms / top) * 100 + '%'; i.style.background = paint; const b = el(onclick ? 'button' : 'div', 'row ' + cls, '', n, el('span', '', '', i), el('span', '', span(ms))); if (onclick) b.onclick = () => onclick(b); return b; };
+  const c = el('section', 'card', '', el('h3', '', '花在哪'), ...shown.map(([id, ms]) => row(nameOf(id), ms, '', (b) => about(b, r.days, id), color(id))));
+  if (rest.length) c.append(row(`其余 ${rest.length} 个任务`, others, 'gray', () => { all = true; render(); }));
+  if (r.loose >= MIN) c.append(row('没记到任务上', r.loose, 'gray'));
+  if (order.length > max + 1) { const b = el('button', 'more', all ? '收起' : '全部列出来'); b.onclick = () => { all = !all; render(); }; c.append(b); }
+  c.append(...finished(r));
+  return c;
+}
+
+const since = (r) => (r.days[0].day < db.since ? [el('span', 'small', `${md(db.since)}才开始记录。`)] : []);
+
+/// 每天多久：越高越久，点一下看那天
+function daily(r) {
+  const top = Math.max(...r.days.map((d) => d.total), MIN), best = r.days.find((d) => d.total === top), box = el('div', 'days');
+  for (const d of r.days) {
+    const off = d.day < db.since, b = el('button', 'day'), f = el('div', 'fill' + (d.total < MIN ? ' zero' : '')), date = new Date(d.day), today = d.day === TODAY;
+    if (d.total >= MIN) f.style.height = Math.max(2, (d.total / top) * 120) + 'px';
+    b.append(el('span', 'up', '', el('span', 'num edge', d === best && d.total >= MIN ? span(d.total) : ''), f),
+      el('span', 'name' + (today ? ' now' : ''), today ? '今天' : date.getDay() === 1 && TODAY - d.day > 48 * HOUR ? `${date.getMonth() + 1}/${date.getDate()}` : ''));
+    b.disabled = off;
+    b.onclick = () => goto(d.day);
+    box.append(off ? b : tip(b, d.total >= MIN ? span(d.total) : '没有专注', `${md(d.day)} ${wd(d.day)}`));
+  }
+  const says = r.busy > 1 ? [`专注了 ${r.busy} 天，平均每天 ${span(r.total / r.busy)}`] : [];
+  if (r.busy > 1) { const h = r.hours.indexOf(Math.max(...r.hours)); says.push(`${hourName(h)}到 ${(h + 1) % 12 || 12} 点专注得最多`); }
+  return el('section', 'card', '', el('h3', '', '每天多久', el('span', 'small', says.join('，'))), box, ...since(r));
+}
+const goto = (d) => { mode = 'day'; day = d; all = false; render(); };
+
+/// 每个任务一个颜色，从头到尾不变：按第一次专注的先后，20 个轮着发，发完从头再来
+const COLORS = 20;
+function colorsOf(db) {
+  const of = new Map();
+  for (const f of db.focuses) if (f.item && !of.has(f.item)) of.set(f.item, `var(--c${(of.size % COLORS) + 1})`);
+  return (item) => of.get(item) ?? 'var(--gray)';
+}
+
+/// 每周：和日历一样，一天一列，从上往下是钟点，一块是一段专注。跨过零点的接着往下画，算在开始那天
+const TALL = 60; // 一小时多高，和系统日历差不多
+function calendar(r, color) {
+  const now = r.days.some((d) => d.day === TODAY), nowAt = (db.now - TODAY) / HOUR, stints = r.days.map((d) => d.stints.filter((s) => s.end - s.start >= MIN));
+  const hour = (d, t) => (t - d.day) / HOUR, all = r.days.flatMap((d, i) => stints[i].map((s) => [hour(d, s.start), hour(d, s.end)]));
+  if (now) all.push([nowAt, nowAt]);
+  if (!all.length) all.push([9, 18]);
+  const from = Math.floor(Math.min(...all.map(([a]) => a))), to = Math.min(26, Math.max(from + 8, Math.ceil(Math.max(...all.map(([, b]) => b))))); // 忘了结束的会走到第二天，画到凌晨 2 点为止
+  const y = (h) => (h - from) * TALL + 'px';
+  const heads = el('div', 'heads', '', el('span'), ...r.days.map((d) => {
+    const b = el('button', d.day === TODAY ? 'now' : '', '', el('span', 'date', '', wd(d.day), el('b', '', String(new Date(d.day).getDate()))), el('span', 'small', d.total >= MIN ? span(d.total) : ''));
+    b.disabled = d.day > TODAY || d.day < db.since;
+    if (!b.disabled) b.title = '看这一天';
+    b.onclick = () => goto(d.day);
+    return b;
+  }));
+  const body = el('div', 'hours', '', el('span'));
+  body.style.height = (to - from) * TALL + 'px';
+  r.days.forEach((d, i) => {
+    const col = el('div', 'col' + ([0, 6].includes(new Date(d.day).getDay()) ? ' off' : ''));
+    if (d.onlyTotal) col.append(el('span', 'small', '只记了总数'));
+    for (const s of stints[i]) {
+      const b = el('button', 'ev'), tall = (Math.min(hour(d, s.end), to) - hour(d, s.start)) * TALL - 1;
+      b.style.top = y(hour(d, s.start)); b.style.height = tall + 'px'; b.style.setProperty('--c', color(s.item));
+      if (tall < 18) b.classList.add('low');
+      if (tall >= 11.5) b.append(el('span', '', nameOf(s.item))); // 十来分钟以下的写不下，靠颜色和鼠标停上去看
+      if (tall >= 33) b.append(el('span', '', between(s)));
+      b.onclick = () => look(b, s, d);
+      col.append(tip(b, nameOf(s.item), `${between(s)}，${span(s.end - s.start)}`));
+    }
+    if (d.day === TODAY) { const n = el('div', 'nowline'); n.style.top = y(nowAt); col.append(n); }
+    body.append(col);
+  });
+  for (let h = from; h <= to; h++) {
+    const u = el('u'), t = el('span', 'at', `${h % 24}:00`);
+    u.style.top = t.style.top = y(h);
+    body.prepend(u);
+    if (!now || Math.abs(h - nowAt) > .3) body.append(t);
+  }
+  if (now) { const n = el('div', 'nowline'), t = el('span', 'at now', clock(db.now)); n.style.top = t.style.top = y(nowAt); body.firstChild.before(n); body.append(t); }
+  return el('section', 'card cal', '', el('h3', '', '每天几点在做什么'), heads, body, ...since(r));
+}
+
+function tip(node, title, line) {
+  node.setAttribute('aria-label', `${line}，${title}`);
+  const show = () => {
+    $('tip').replaceChildren(el('b', '', title), el('div', '', line));
+    const r = node.getBoundingClientRect(), t = $('tip').getBoundingClientRect();
+    $('tip').style.left = Math.max(8, Math.min(innerWidth - t.width - 8, r.left + r.width / 2 - t.width / 2)) + 'px';
+    $('tip').style.top = r.top - t.height - 4 + 'px';
+    $('tip').style.visibility = 'visible';
+  };
+  node.onpointerenter = node.onfocus = show;
+  node.onpointerleave = node.onblur = () => { $('tip').style.visibility = 'hidden'; };
+  return node;
+}
+
+const called = (from, now) => (mode === 'day' ? (now ? '今天' : from === plus(TODAY, -1) ? '昨天' : '') : now ? '本周' : from === monday(plus(TODAY, -7)) ? '上周' : '');
+
+function head() {
+  $('seg').replaceChildren(...[['day', '每日'], ['week', '每周'], ['month', '最近 30 天']].map(([k, name]) => {
+    const b = el('button', '', name);
+    b.setAttribute('aria-pressed', mode === k);
+    b.onclick = () => { mode = k; all = false; render(); };
+    return b;
+  }));
+  const { from, count, back } = range(), last = plus(from, count - 1), now = last >= TODAY;
+  if (mode === 'month') { $('when').replaceChildren(`${md(from)} – ${md(last)}`); return; }
+  const step = (d, label, to, off) => { const b = el('button', 'step'); b.append(svg(d, 13)); b.setAttribute('aria-label', label); b.disabled = off; b.onclick = () => { day = Math.min(TODAY, to); all = false; render(); }; return b; };
+  const unit = mode === 'day' ? '天' : '周', home = el('button', '', mode === 'day' ? '回到今天' : '回到本周');
+  home.onclick = () => { day = TODAY; all = false; render(); };
+  $('when').replaceChildren(...(now ? [] : [home]), step('M10 3 5 8l5 5', '前一' + unit, plus(day, back), from <= db.since),
+    el('span', '', '', el('b', '', called(from, now)), mode === 'day' ? ` ${md(day)} ${wd(day)}` : ` ${md(from)} – ${md(last)}`), step('M6 3l5 5-5 5', '后一' + unit, plus(day, -back), now));
+}
+
+function render() {
+  $('tip').style.visibility = 'hidden';
+  head();
+  const { from, count, back } = range(), r = report(db, from, count), now = plus(from, count) > db.now;
+  const color = colorsOf(db);
+  // 之前那一段要从头到尾都有记录才比；还没过完的，跟上一个同一时刻比
+  const before = plus(from, back) >= db.since ? report(db, plus(from, back), count, now ? plus(db.now, back) : Infinity) : null;
+  $('body').replaceChildren(stats(r, before, now), ...longs(r), ...[r.total < MIN ? null : mode === 'day' ? clockwise(r.days[0]) : mode === 'week' ? calendar(r, color) : daily(r)].filter(Boolean), r.total >= MIN ? where(r, mode === 'week' ? color : undefined) : el('section', 'card none small', '这段时间没有专注'));
+}
+
+// ---- 改结束时间 ---- 只能改短：另一台设备合并时，同一段也是取短的
+let fixing = null;
+function fix(f) {
+  fixing = f;
+  const round = f.start + Math.min(f.ms, f.length);
+  $('fixName').textContent = nameOf(f.item, f.sub);
+  $('fixLine').textContent = `${md(f.start)} ${clock(f.start)} 开始，记到${dawn(f.start + f.ms) > dawn(f.start) ? '第二天 ' : ' '}${clock(f.start + f.ms)}，共 ${span(f.ms)}`;
+  $('fixAt').value = clock(f.ms > f.length ? round : f.start + f.ms).padStart(5, '0');
+  $('fixRound').textContent = '按一轮算';
+  $('fixRound').hidden = f.ms <= f.length;
+  $('fixRound').onclick = () => { $('fixAt').value = clock(round).padStart(5, '0'); check(); };
+  check();
+  $('fix').showModal();
+}
+/// 填的钟点落在这一段里的哪一刻；比开始还早的，当作第二天
+function ending() {
+  const [h, m] = $('fixAt').value.split(':').map(Number);
+  let t = new Date(fixing.start).setHours(h, m, 0, 0);
+  if (t <= fixing.start) t = plus(t, 1);
+  return t;
+}
+function check() {
+  const t = $('fixAt').value ? ending() : NaN, ok = t < fixing.start + fixing.ms;
+  $('fixOk').disabled = !ok;
+  $('fixHint').textContent = ok ? `改后是 ${span(t - fixing.start)}，少算 ${span(fixing.ms - (t - fixing.start))}` : '只能改短，填一个比原来早的时间';
+}
+$('fixAt').oninput = check;
+$('fixCancel').onclick = () => $('fix').close('');
+$('fix').onclose = () => {
+  if ($('fix').returnValue !== 'ok') return;
+  undo = { f: fixing, ms: fixing.ms };
+  fixing.ms = ending() - fixing.start;
+  $('fix').returnValue = '';
+  render();
+};
+
+// ---- 外框 ----
+const SIDE = [['进行中', 3, '#ef6a56', 'M8 1.800a6.200 6.200 0 1 0 0 12.400A6.200 6.200 0 1 0 8 1.800M8 4.500V8L5.500 9'], ['等你处理', 1, '#d9963a', 'M4 11.500V7a4 4 0 0 1 8 0v4.500l1 1H3zM7 14.500h2'], ['已安排', 2, '#a05bd0', 'M2.500 3.500h11v10h-11zM2.500 6.500h11'],
+  ['稍后做', 1, '#2f86e0', 'M2 9.500h3.500l1 2h3l1-2H14M2 9.500 4 3h8l2 6.500V13H2z'], ['已完成', 5, '#3fae5a', 'M8 1.800a6.200 6.200 0 1 0 0 12.400A6.200 6.200 0 1 0 8 1.800M5.300 8.200l2 2 3.500-4'], null,
+  ['未归类', 0, '#8d8d98', 'M2 4h4.500l1.500 1.500h6V13H2z'], ['专注报表', '', '#2a9d98', 'M2.500 13.500h11M4.500 11V8M8 11V3.500M11.500 11V6'], 'gap', ['设置', '', '#8d8d98', 'M8 5.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 1 0 0-5M8 1.500v2M8 12.500v2M1.500 8h2M12.500 8h2M3.400 3.400l1.400 1.400M11.200 11.200l1.400 1.400M12.600 3.400l-1.400 1.400M4.800 11.200l-1.400 1.400']];
+$('nav').append(...SIDE.map((x) => {
+  if (!x) return el('hr');
+  if (x === 'gap') return el('span', 'gap');
+  const i = svg(x[3], 17); i.style.color = x[2];
+  return el('div', x[0] === '专注报表' ? 'on' : '', '', i, el('span', '', x[0]), el('span', 'n', String(x[1])));
+}));
+$('left').textContent = '17:00'; $('dockName').textContent = '整理发版清单'; $('dockItem').textContent = 'metrics';
+window.onresize = render;
+$('theme').onclick = () => { const h = document.documentElement, dark = h.dataset.theme !== 'dark'; h.dataset.theme = dark ? 'dark' : 'light'; $('theme').textContent = dark ? '看浅色' : '看深色'; };
+$('age').onclick = () => { const short = db === DBS.long; db = short ? DBS.short : DBS.long; $('age').textContent = short ? '看用了两个月的样子' : '看刚用三天的样子'; day = TODAY; undo = null; all = false; render(); };
+render();
+</script>
+</body>
+</html>

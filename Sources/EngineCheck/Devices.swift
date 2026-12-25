@@ -292,7 +292,7 @@ func randomChecks(_ seeds: Range<Int>) {
             if Bool.random(using: &g) { d.tick(m) }
             let item = e.state.items.randomElement(using: &g)?.id, any = e.open.randomElement(using: &g)
             d.act(m) { e in
-                switch Int.random(in: 0..<20, using: &g) {
+                switch Int.random(in: 0..<22, using: &g) {
                 case 0...2: item.map { e.play($0, at: at(m)) }
                 case 3: if let any, let s = any.subs.filter({ !$0.done }).randomElement(using: &g) { e.play(any.id, sub: s.id, at: at(m)) }
                 case 4: e.stop(at: at(m))
@@ -309,6 +309,11 @@ func randomChecks(_ seeds: Range<Int>) {
                 case 15: e.returnToMain(at: at(m))
                 case 16: item.map { e.putOff($0, at: at(m)) }
                 case 17: any.map { e.setRepeat($0.id, .day, now: at(m)) }
+                case 20, 21:
+                    let r = e.report(from: Calendar.current.startOfDay(for: at(m)), days: 1, now: at(m))
+                    if let s = r.days[0].stints.filter({ !$0.live }).randomElement(using: &g) {
+                        if Bool.random(using: &g) { e.shorten(s, to: s.start.addingTimeInterval(s.seconds * Double.random(in: 0.1...0.9, using: &g))) } else { e.confirm(s) }
+                    }
                 case 18: if i == 0 { e.agentSaid(session: "s\(step % 5)", agent: "c", dir: "/w/d\(step % 3)", at: at(m)) }
                 default: if i == 0 { e.agentStopped(session: "s\(step % 5)", agent: "c", dir: "/w/d\(step % 3)", text: "", at: at(m)) } else { item.map { e.glance($0, at: at(m)) } }
                 }
@@ -325,6 +330,8 @@ func randomChecks(_ seeds: Range<Int>) {
             expect("指着的任务都还在", [s.mainID, s.nextID, s.tailID].allSatisfy { $0 == nil || e.item($0) != nil } && (s.mainSubID == nil || e.mainSub != nil), seed)
             expect("记下的专注一段不少", before.isSubset(of: s.focuses.map(\.id)) && Set(s.focuses.map(\.id)).count == s.focuses.count, seed)
             expect("正在走的这一段没有记过", s.countingFrom == nil || !s.focuses.contains { $0.id == s.segment }, seed)
+            let r = e.report(from: Calendar.current.startOfDay(for: at(now)), days: 1, now: at(now))
+            expect("报表里各任务加起来就是总数", abs(r.days[0].tasks.values.reduce(r.loose, +) - r.total) < 0.01, seed)
             expect("今天的总数不超过过去的时间", e.focusToday(at(now)) <= at(now).timeIntervalSince(Calendar.current.startOfDay(for: at(now))) + 1, seed)
             let round = try! JSONDecoder().decode(State.self, from: JSONEncoder().encode(s))
             expect("存盘再读回来完全一致", round == s, seed)
@@ -333,10 +340,11 @@ func randomChecks(_ seeds: Range<Int>) {
         for d in all { d.tick(now + 1) }
         for _ in 0..<2 { for d in all { d.sync(c) } }
         expect("对齐后各自走时，再对齐还是一样", all.allSatisfy { $0.e.shared == c.data }, seed)
+        expect("专注过的都有颜色", all.allSatisfy { d in d.e.report(from: Calendar.current.startOfDay(for: at(now)), days: 1, now: at(now + 1)).items.values.allSatisfy { $0.color != nil } }, seed)
     }
     scene("多台设备：随机动手 \(seeds.count) 遍，每遍三台共 60 步") {
         for what in ["三台都一样，也和云上一样", "同一个任务只在一处", "同一个子任务只在一处，也不会既是任务又是子任务", "指着的任务都还在", "记下的专注一段不少",
-                     "正在走的这一段没有记过", "今天的总数不超过过去的时间", "存盘再读回来完全一致", "对齐后各自走时，再对齐还是一样"] {
+                     "正在走的这一段没有记过", "报表里各任务加起来就是总数", "专注过的都有颜色", "今天的总数不超过过去的时间", "存盘再读回来完全一致", "对齐后各自走时，再对齐还是一样"] {
             check(what + (broken[what].map { "（种子 \($0)）" } ?? ""), broken[what] == nil)
         }
     }

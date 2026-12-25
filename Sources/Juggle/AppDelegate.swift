@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             openCapture: { [weak self] in self?.hideClock(); self?.openCapture() },
             openTasks: { [weak self] in self?.openTasks() },
             openSettings: { [weak self] in self?.openSettings() },
+            openReport: { [weak self] in self?.model.openReport(); self?.showPanel() },
             close: { [weak self] in self?.hideClock() }
         ))
         clockPanel.becomesKeyOnlyIfNeeded = true
@@ -93,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     #if SELFTEST
     /// 这几段不抢正在用电脑的人的键盘
-    private static let staysBack = ["agents", "look", "looks", "timeup"].contains(ProcessInfo.processInfo.environment["JG_PART"])
+    private static let staysBack = ["agents", "look", "looks", "timeup", "report", "reportnew"].contains(ProcessInfo.processInfo.environment["JG_PART"])
     #endif
 
     // MARK: 菜单栏

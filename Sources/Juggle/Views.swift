@@ -10,6 +10,7 @@ struct ClockPanelView: View {
     var openCapture: () -> Void
     var openTasks: () -> Void
     var openSettings: () -> Void
+    var openReport: () -> Void
     var close: () -> Void
 
     @SwiftUI.State private var newItem = ""
@@ -158,7 +159,10 @@ struct ClockPanelView: View {
             HStack {
                 Text(focusing ? (rest.isEmpty ? "没有别的任务在进行中" : "其余进行中") : (rest.isEmpty ? "" : "进行中"))
                 Spacer(minLength: 8)
-                (Text("今天专注 ") + Text(model.focusToday).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary)).monospacedDigit()
+                Button(action: openReport) {
+                    (Text("今天专注 ") + Text(model.focusToday).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary)).monospacedDigit().contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("看今天的专注报表").probe("pop.report")
             }
             .font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.bottom, 4)
             ForEach(rest) { ItemRow(model: model, item: $0, isNext: s.phase != .running && s.nextID == $0.id, close: close) }
@@ -443,7 +447,7 @@ struct SortMenu: View {
         }
         .confirmationDialog("以后不把“\(item.dirs.map { ($0 as NSString).lastPathComponent }.joined(separator: "、"))”里的对话算成任务？", isPresented: $ignoring) {
             Button("忽略", role: .destructive) { act { $0.ignore(item.id) } }
-        } message: { Text("“\(item.name)”和它的番茄钟记录会一起删掉，找不回来。目录以后可以在“未归类”里恢复。") }
+        } message: { Text("“\(item.name)”会一起删掉，找不回来；专注过的时间还算在专注报表里。目录以后可以在“未归类”里恢复。") }
     }
 
     @ViewBuilder private func choices(_ others: [Item], withDirs: Bool) -> some View {

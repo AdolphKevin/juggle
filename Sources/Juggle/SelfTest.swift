@@ -37,6 +37,11 @@ enum SelfTest {
                 shot(d.clockPanel, "43-resting")
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "looks" {
                 await panelLooks(d)
+            } else if ProcessInfo.processInfo.environment["JG_PART"] == "report" {
+                await report(d)
+            } else if ProcessInfo.processInfo.environment["JG_PART"] == "reportnew" { // 只截图：刚用几天的样子
+                d.openTasks(); await pause(0.5); await tap("stat.focus", d.tasksWindow!); shot(d.tasksWindow!, "70-new-day")
+                for x in ["week", "month"] { await tap("report." + x, d.tasksWindow!); shot(d.tasksWindow!, "70-new-" + x) }
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "timeup" {
                 await timeUp(d)
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "panel" {
@@ -735,6 +740,135 @@ enum SelfTest {
         pipe.fileHandleForWriting.write(try! JSONSerialization.data(withJSONObject: body))
         try! pipe.fileHandleForWriting.close()
         await pause(1.4)
+    }
+
+    /// 专注报表。数据是 selftest.sh 写的，上周那几天写死了，这里的数是照着手算的
+    static func report(_ d: AppDelegate) async {
+        let m = d.model, cal = Calendar.current
+        d.openTasks(); await pause(0.6)
+        guard let w = d.tasksWindow else { check("打开任务面板", false); return }
+        w.setContentSize(NSSize(width: 1080, height: 900)); await pause(0.2)
+        let today = cal.startOfDay(for: Date())
+        let monday = cal.date(byAdding: .day, value: -((cal.component(.weekday, from: today) + 5) % 7) - 7, to: today)!
+        func day(_ i: Int) -> Date { cal.date(byAdding: .day, value: i, to: monday)! }
+        func key(_ i: Int) -> String { Engine.day(day(i)) }
+        func pop() -> NSWindow? { w.childWindows?.first { $0.isVisible && $0.className.contains("Popover") } }
+        func dismiss() async { pop()?.close(); await pause(0.35) }
+
+        print("报表：打开")
+        await tap("stat.focus", w)
+        check("点“今天专注”，看到今天的报表", m.section == .report && m.report == ReportPage() && Probe.frame("report.lanes") != nil)
+        shot(w, "60-day-today")
+        await tap("report.next", w)
+        check("今天之后翻不过去", m.report == ReportPage())
+
+        print("报表：每周")
+        await tap("report.week", w); await pause(0.2); shot(w, "61-week-now")
+        await tap("report.back", w); await pause(0.2); shot(w, "61-week")
+        let r = m.engine.report(from: monday, days: 7, now: Date())
+        check("每天多久和手算的一样", r.days.map { Int($0.total / 60) } == [158, 200, 900, 155, 175, 50, 0], "\(r.days.map { $0.total / 60 })")
+        check("完整番茄钟和手算的一样，删掉的任务那 30 分钟也算一轮", r.days.map(\.fulls) == [6, 8, 35, 6, 7, 2, 0], "\(r.days.map(\.fulls))")
+        check("一天一列，一段一块，跨过零点的画在开始那天", Probe.names.filter { $0.hasPrefix("block.") }.count == 16 && Probe.frame("block.\(key(5)) 23:40") != nil, "\(Probe.names.filter { $0.hasPrefix("block.") }.sorted())")
+        if let a = Probe.frame("block.\(key(0)) 9:00"), let b = Probe.frame("block.\(key(0)) 14:00"), let c = Probe.frame("block.\(key(1)) 9:30") {
+            check("位置按钟点来，一小时 60", abs(a.maxY - b.maxY - 300) < 1 && abs(a.maxY - c.maxY - 30) < 1 && abs(a.height - 99) < 1.5 && c.minX > a.maxX, "\(a) \(b) \(c)")
+        } else { check("找到三块", false) }
+        for (n, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            w.appearance = NSAppearance(named: look); await pause(0.3); shot(w, "62-week-" + n)
+        }
+        w.appearance = nil
+        let block = "block.\(key(0)) 9:00", before = m.report
+        for _ in 0..<8 { hover(block, w); await pause(0.03) }; shot(w, "63-week-hover")
+        await tap(block, w); await pause(0.4)
+        check("点一块，弹出具体任务，不跳走", pop() != nil && m.report == before && Probe.frame("pop.name") != nil && Probe.frame("pop.fix") != nil)
+        if let p = pop() { shot(p, "64-pop") }
+        await dismiss()
+
+        print("报表：忘了结束")
+        let asks = Probe.names.filter { $0 == "report.fix" }.count
+        check("连续满 2 小时的问一句", asks >= 1)
+        let forgot = r.days[2].stints.first { $0.seconds > 10 * 3600 }!, long = r.days[4].stints.first { $0.seconds > 2 * 3600 }!
+        check("只问这两段", r.days.flatMap(\.stints).filter(\.maybeForgotten).map(\.id) == [forgot.id, long.id])
+        await tap("head.\(key(4))", w); await pause(0.3)
+        check("点日期，去那天", m.report.span == .day && m.report.day == day(4)); shot(w, "65-day-long")
+        await tap("report.fine", w); await pause(0.3)
+        check("点没忘，这句话就没了，时间不变", Probe.frame("report.fine") == nil && Int(m.engine.report(from: day(4), days: 1, now: Date()).total / 60) == 175)
+        for _ in 0..<2 { await tap("report.back", w) }; await pause(0.3)
+        check("往前翻两天", m.report.day == day(2)); shot(w, "66-day-forgot")
+        await tap("report.fix", w); await pause(0.6)
+        guard let sheet = w.attachedSheet else { check("弹出改结束时间", false); return }
+        shot(sheet, "67-fix")
+        await tap("fix.save", sheet); await pause(0.7)
+        let fixed = m.engine.report(from: day(2), days: 1, now: Date())
+        check("默认按一轮算：改成 19:58，少算 13 小时 35 分", w.attachedSheet == nil && Int(fixed.total / 60) == 85 && m.engine.shortened.map { Int($0.less / 60) } == 815, "\(fixed.total / 60)")
+        check("说出改成了几点，还能撤销", Probe.frame("report.undo") != nil && Probe.frame("report.fix") == nil); shot(w, "68-fixed")
+        await tap("report.undo", w); await pause(0.3)
+        check("撤销后和原来一样", Int(m.engine.report(from: day(2), days: 1, now: Date()).total / 60) == 900 && Probe.frame("report.fix") != nil && Probe.frame("report.undo") == nil)
+
+        print("报表：每日")
+        for _ in 0..<2 { await tap("report.back", w) }; await pause(0.3); shot(w, "69-day")
+        check("中午歇了，上午下午各一块；同一任务在同一行", ["lane.9:00", "lane.14:00", "lane.14:25", "lane.14:55"].allSatisfy { Probe.frame($0) != nil } && abs(Probe.frame("lane.14:25")!.midY - Probe.frame("lane.14:55")!.midY) < 1 && Probe.frame("lane.14:00")!.midY != Probe.frame("lane.14:25")!.midY)
+        check("中间停过的写明停了多久，别的照写起止", ["label.9:00–10:40", "label.14:00–14:25", "label.14:25–15:03，中间停 5 分钟"].allSatisfy { Probe.frame($0) != nil }, "\(Probe.names.filter { $0.hasPrefix("label.") })")
+        /// 每个色块的时间都写到了，同一行的字不重叠
+        func told() -> [String] {
+            func minutes(_ s: Substring) -> Int { let p = s.split(separator: ":").compactMap { Int($0) }; return p[0] * 60 + p[1] }
+            let all = Probe.names.filter { $0.hasPrefix("label.") }.map { n -> (name: String, from: Int, to: Int, at: CGRect) in
+                let ends = n.dropFirst(6).split(separator: "，")[0].split(separator: "–"), later = ends[1].hasPrefix("第二天 ")
+                return (n, minutes(ends[0]), ends[1] == "现在" ? 9999 : minutes(ends[1].dropFirst(later ? 4 : 0)) + (later ? 1440 : 0), Probe.frame(n)!)
+            }
+            let lanes = Probe.names.filter { $0.hasPrefix("lane.") }.map { (name: $0, start: minutes($0.dropFirst(5)), top: Probe.frame($0)!.maxY) }
+            func under(_ l: (name: String, start: Int, top: CGFloat), _ a: (name: String, from: Int, to: Int, at: CGRect)) -> Bool { a.from <= l.start && l.start < a.to && abs(l.top - a.at.maxY - 29) < 3 }
+            let missed = lanes.filter { l in !all.contains { under(l, $0) } }.map(\.name)
+            let over = all.filter { a in all.contains { abs($0.at.maxY - a.at.maxY) < 1 && $0.at.minX > a.at.minX && $0.at.minX < a.at.maxX } }.map { $0.name + " 压着后面的" }
+            let hid = all.filter { a in !a.name.contains("中间停") && lanes.filter { under($0, a) }.count > 1 }.map { $0.name + " 停了没写" }
+            return missed + over + hid
+        }
+        var wrong: [String] = [], saw = 0
+        for width in [1080.0, 940] {
+            w.setContentSize(NSSize(width: width, height: 900))
+            for i in -14...6 { m.report = ReportPage(day: day(i)); await pause(0.12); saw += Probe.names.filter { $0.hasPrefix("lane.") }.count; wrong += told().map { "\(key(i)) \(width) \($0)" } }
+            m.report = ReportPage(day: day(-1)); await pause(0.2); shot(w, "69-day-\(Int(width))")
+        }
+        check("停停做做的每一段都写到了时间，停过的都注明，字不重叠", wrong.isEmpty && saw > 60, "\(saw) \(wrong)")
+        w.setContentSize(NSSize(width: 1080, height: 900)); m.report = ReportPage(day: day(0)); await pause(0.3)
+        await tap("lane.9:00", w); await pause(0.4)
+        check("点色块看具体任务，不是直接改时间", pop() != nil && w.attachedSheet == nil); if let p = pop() { shot(p, "69-pop") }
+        await tap("pop.open", pop() ?? w); await pause(0.4)
+        check("打开任务，去它在的那一栏", m.section == .now && Probe.frame("head.play.官网改版") != nil, "\(m.section)"); shot(w, "69-opened")
+
+        m.report = ReportPage(span: .week, day: day(-7)); m.section = .report; await pause(0.4)
+        await tap("block.\(key(-3)) 10:00", w); await pause(0.4); await tap("pop.open", pop() ?? w); await pause(0.4)
+        check("打开 7 天前完成的任务，它就列在已完成里", m.section == .done && Probe.frame("card.旧官网下线") != nil && Probe.names.contains { $0.hasPrefix("day.") }, "\(m.section)"); shot(w, "69-opened-old")
+        await tap("section.done", w); await pause(0.2)
+        check("不看它了，照旧只列最近 7 天", Probe.frame("card.旧官网下线") == nil)
+
+        print("报表：最近 30 天")
+        await tap("stat.focus", w); await tap("report.month", w); await pause(0.3); shot(w, "71-month")
+        check("30 根柱子", Probe.names.filter { $0.hasPrefix("bar.") }.count == 30)
+        check("任务多了先收着", Probe.frame("where.all") != nil && Probe.frame("where.rest") != nil)
+        func inside() -> Bool { Probe.names.filter { $0.hasPrefix("wherebar.") }.allSatisfy { Probe.frame($0)!.maxX <= Probe.frame("where.rest")!.maxX - 105 } }
+        m.act { $0.shorten(forgot, to: forgot.start.addingTimeInterval(1500)) }; await pause(0.3)
+        check("其余的合起来比第一名还久，横条也不压住时长", inside() && m.engine.shortened != nil); shot(w, "71-month-rest")
+        m.act { $0.undoShorten() }; await pause(0.3)
+        check("撤销后横条照样不出界", inside())
+        await tap("where.all", w); await pause(0.3)
+        check("全部列出来", Probe.frame("where.rest") == nil && m.report.all); shot(w, "72-month-all")
+        for _ in 0..<8 { hover("bar.\(key(0))", w); await pause(0.03) }; shot(w, "73-month-hover")
+        await tap("where.官网改版", w); await pause(0.4)
+        check("点任务看具体的，不跳走", pop() != nil && m.report.span == .month); if let p = pop() { shot(p, "74-pop-month") }
+        await dismiss()
+        await tap("bar.\(key(0))", w); await pause(0.3)
+        check("点柱子，去那天", m.report.span == .day && m.report.day == day(0))
+        await tap("report.home", w); await pause(0.2)
+        check("回到今天", m.report.day == nil)
+        w.setContentSize(NSSize(width: 940, height: 668)); await pause(0.4); shot(w, "75-small-day")
+        for x in ["week", "month"] { await tap("report." + x, w); await pause(0.2); shot(w, "75-small-" + x) }
+
+        print("报表：从菜单栏小窗")
+        await tap("section.now", w); m.report.span = .month
+        d.showClock(auto: true); await pause(0.5)
+        await tap("pop.report", d.clockPanel); await pause(0.4)
+        check("点小窗里的“今天专注”，收起小窗，看到今天的报表", !d.clockPanel.isVisible && m.section == .report && m.report == ReportPage())
+        w.close()
     }
 
     static func fastForward(_ m: AppModel, _ s: TimeInterval) {

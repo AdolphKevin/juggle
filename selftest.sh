@@ -20,11 +20,11 @@ quiet() {
   echo "一直有人在用电脑，用键盘的两段没有跑"; return 3
 }
 
-# 四段互不依赖，各用一份数据。agents、timeup 不用键盘，其余两段会激活窗口
+# 五段互不依赖，各用一份数据。agents、timeup、report 不用键盘，其余两段会激活窗口
 part() {
 DATA=$(mktemp -d)
 python3 - "$DATA/state.json" $1 <<'P'
-import json, sys, time, uuid
+import datetime, json, random, sys, time, uuid
 now = time.time() - 978307200
 quick = sys.argv[2] == "timeup"  # 真的等到时间走完
 ids = [str(uuid.uuid4()).upper() for _ in range(3)]
@@ -35,6 +35,57 @@ json.dump({
     {"id": ids[2], "name": "metrics", "note": "只差整理上线说明", "seenAt": 9}],
   "later": [], "phase": "running", "mainID": ids[1], "clockIndex": 12, "mainsThisClock": [ids[1]],
   "start": now - 480, "end": now + (6 if quick else 17*60 - 2), "workMinutes": 25, "restMinutes": 0.1 if quick else 5}, open(sys.argv[1], "w"))
+if sys.argv[2] in ("report", "reportnew"):  # 上上周到今天的专注记录。上周的是写死的，界面上该是几就是几
+  uid = lambda: str(uuid.uuid4()).upper()
+  today = datetime.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+  monday = today - datetime.timedelta(days=today.weekday())
+  at = lambda day, h, m=0: (day + datetime.timedelta(hours=h, minutes=m)).timestamp() - 978307200
+  names = ["官网改版", "登录页报错", "用户访谈整理", "周报", "数据看板", "发版清单", "读论文", "招聘面试", "搭建监控"]
+  subs = {"官网改版": ["首页文案", "配图"], "数据看板": ["对口径", "画图"]}
+  item = lambda n: {"id": uid(), "name": n, "seenAt": now, "subs": [{"id": uid(), "name": s} for s in subs.get(n, [])]}
+  items = {n: item(n) for n in names + ["老接口下线", "报销", "旧官网下线"]}
+  sub = lambda n, s: next(x["id"] for x in items[n]["subs"] if x["name"] == s)
+  focuses, laps = [], []
+  def go(day, h, m, *legs):  # 一轮里先后做了什么：(任务, 子任务, 几分钟)
+    r, t, total = uid(), at(day, h, m), 0
+    for n, s, minutes in legs:
+      f = {"id": uid(), "round": r, "start": t, "seconds": minutes * 60, "length": 1500}
+      if n: f["item"] = items[n]["id"] if n in items else uid()  # 不认得的名字，当作删掉的任务
+      if s: f["sub"] = sub(n, s)
+      focuses.append(f); t += minutes * 60; total += minutes
+  day = lambda weeks, i: monday + datetime.timedelta(days=i - 7 * weeks)
+  if sys.argv[2] == "report":
+    rnd = random.Random(7)
+    for back in range(45, 14 + today.weekday(), -1):  # 更早的随便填，给 30 天那张图用
+      d = today - datetime.timedelta(days=back)
+      if d.weekday() < 5 and back != 40:
+        for h in (9, 11, 14, 16): go(d, h, rnd.choice([0, 10, 20]), (rnd.choice(names), None, rnd.choice([25, 50, 75])))
+    go(day(2, 0), 9, 0, ("数据看板", "对口径", 50)); go(day(2, 2), 14, 0, ("周报", None, 100)); go(day(2, 3), 10, 0, ("招聘面试", None, 60)); go(day(2, 4), 10, 0, ("旧官网下线", None, 50))
+    # 同一个任务停停做做，离得不远不近，最容易漏写时间
+    go(day(2, 5), 13, 0, ("读论文", None, 25)); go(day(2, 5), 13, 55, ("读论文", None, 25))
+    for h, m in ((9, 0), (10, 5), (11, 10), (15, 0), (15, 30), (16, 0)): go(day(2, 6), h, m, ("数据看板", None, 25))
+    go(day(2, 6), 6, 10, ("周报", None, 25)); go(day(2, 6), 23, 0, ("周报", None, 25))
+    # 上周
+    go(day(1, 0), 9, 0, ("官网改版", "首页文案", 50), ("官网改版", "配图", 50))
+    go(day(1, 0), 14, 0, ("用户访谈整理", None, 25), ("登录页报错", None, 25))
+    go(day(1, 0), 14, 55, ("登录页报错", None, 8))
+    go(day(1, 1), 9, 30, ("周报", None, 50)); go(day(1, 1), 10, 40, ("数据看板", "画图", 75)); go(day(1, 1), 15, 0, ("发版清单", None, 12), ("官网改版", "配图", 63))
+    go(day(1, 2), 10, 0, ("招聘面试", None, 60)); go(day(1, 2), 19, 33, ("登录页报错", None, 840))  # 忘了结束，到第二天 9:33
+    go(day(1, 3), 10, 0, ("老接口下线", None, 50)); go(day(1, 3), 11, 0, ("已经删掉的", None, 30)); go(day(1, 3), 14, 0, ("读论文", None, 75))
+    go(day(1, 4), 9, 0, ("搭建监控", None, 50)); go(day(1, 4), 13, 0, ("数据看板", None, 125))  # 做得久，但是真的
+    go(day(1, 5), 23, 40, ("读论文", None, 50))  # 跨过零点
+  for i in range(today.weekday()):  # 这周已经过完的几天
+    go(day(0, i), 9, 0, ("官网改版", "首页文案", 25), ("登录页报错", None, 50)); go(day(0, i), 14, 10 * i, ("用户访谈整理", None, 50)); go(day(0, i), 16, 0, ("数据看板", "画图", 75))
+  live = {"start": now - 480, "end": now + 1020}
+  begin = max(now - 480, today.timestamp() - 978307200)
+  if now - at(today, 0) > 4 * 3600:
+    t = now - 3 * 3600; r = uid()
+    for n, s, off, minutes in [("官网改版", "配图", 0, 25), ("登录页报错", None, 25, 50), ("用户访谈整理", None, 90, 50)]:
+      focuses.append({"id": uid(), "round": r if off < 90 else uid(), "item": items[n]["id"], "start": t + off * 60, "seconds": minutes * 60, "length": 1500, **({"sub": sub(n, s)} if s else {})})
+  done = [{"item": items[n], "at": at(day(w, i), 17), "sessions": []} for n, w, i in (("老接口下线", 1, 3), ("报销", 1, 1), ("旧官网下线", 2, 4))]
+  json.dump({"items": [items[n] for n in names], "later": [], "done": done, "phase": "running", "mainID": items["官网改版"]["id"], "mainSubID": sub("官网改版", "首页文案"), "round": uid(), "segment": uid(), "roundLength": 1500,
+    "start": begin, "end": now + 1020, "countingFrom": begin, "aliveAt": now, "mainsThisClock": [items["官网改版"]["id"]], "focuses": focuses, "laps": laps,
+    "focusLog": {(today - datetime.timedelta(days=40)).strftime("%Y-%m-%d"): 9000} if sys.argv[2] == "report" else {}, "workMinutes": 25, "restMinutes": 5}, open(sys.argv[1], "w"))
 P
 mkdir -p $DATA/claude $DATA/codex $DATA/bin $DATA/zsh # 接入开关只碰这里，不碰真的配置
 # 冒充 claude：记下参数，再像真的那样报到。PATH 里只有它，找不到真的 claude
@@ -53,9 +104,10 @@ return $CODE
 }
 [[ $2 == main || $2 == panel ]] && { quiet && part $2; exit $?; }
 [[ -n "$2" ]] && { part $2; exit $?; } # 只跑一段：./selftest.sh 截图目录 timeup
-A=$(mktemp); B=$(mktemp); C=$(mktemp); D=$(mktemp); CODE=0
+A=$(mktemp); B=$(mktemp); C=$(mktemp); D=$(mktemp); E=$(mktemp); CODE=0
 part agents > $B 2>&1 & P2=$!
 part timeup > $C 2>&1 & P3=$!
+part report > $E 2>&1 & P4=$!
 # 这两段都要激活窗口，一段接一段，不然互相抢键盘
 quiet || CODE=3
 if [[ $CODE == 0 ]]; then
@@ -64,4 +116,5 @@ if [[ $CODE == 0 ]]; then
 fi
 wait $P2 || CODE=1; cat $B
 wait $P3 || CODE=1; cat $C
+wait $P4 || CODE=1; cat $E
 exit $CODE

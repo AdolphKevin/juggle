@@ -639,6 +639,7 @@ scene("旧数据") {
 
 upgradeChecks()
 deviceChecks()
+reportChecks()
 randomChecks(0..<300)
 
 print("\n通过 \(passed)，失败 \(failed)")

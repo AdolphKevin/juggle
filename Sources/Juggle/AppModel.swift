@@ -13,6 +13,8 @@ final class AppModel: ObservableObject {
     @Published var notice: String?
     /// 任务面板现在看的是哪一栏
     @Published var section = TaskPanelView.Section.now
+    /// 专注报表翻到了哪里
+    @Published var report = ReportPage()
     var onEvent: (EngineEvent) -> Void = { _ in }
     /// 有提醒到点了；quiet：同一刻已经响过铃
     var onRemind: (_ quiet: Bool) -> Void = { _ in }
@@ -216,6 +218,9 @@ final class AppModel: ObservableObject {
 
     /// 今天专注了多久：1 小时 20 分
     var focusToday: String { Self.span(engine.focusToday(now)) }
+
+    /// 打开今天的专注报表
+    func openReport() { report = ReportPage(); section = .report }
 
     static func span(_ t: TimeInterval) -> String {
         let m = Int(t / 60)

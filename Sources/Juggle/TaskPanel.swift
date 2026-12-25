@@ -5,7 +5,7 @@ import JuggleHooks
 /// 任务面板：左边分类，中间任务，右边详情。设置也在这里，用同样的分栏
 struct TaskPanelView: View {
     enum Section: String, CaseIterable {
-        case now = "进行中", wait = "等你处理", plan = "已安排", later = "稍后做", done = "已完成", stray = "未归类", settings = "设置"
+        case now = "进行中", wait = "等你处理", plan = "已安排", later = "稍后做", done = "已完成", stray = "未归类", report = "专注报表", settings = "设置"
         var icon: (name: String, color: Color) {
             switch self {
             case .now: return ("clock", .red)
@@ -14,6 +14,7 @@ struct TaskPanelView: View {
             case .later: return ("tray", .blue)
             case .done: return ("checkmark.circle", .green)
             case .stray: return ("folder", .gray)
+            case .report: return ("chart.bar", .teal)
             case .settings: return ("gearshape", .gray)
             }
         }
@@ -35,7 +36,11 @@ struct TaskPanelView: View {
         HStack(spacing: 0) {
             sidebar.frame(width: 176)
             VStack(spacing: 0) {
-                if section == .settings { SettingsView(model: model, hotKey: hotKey) } else { list }
+                switch section {
+                case .settings: SettingsView(model: model, hotKey: hotKey)
+                case .report: ReportView(model: model, open: reveal)
+                default: list
+                }
                 dock.padding(.horizontal, 18).padding(.bottom, 16).padding(.top, 8) // 改设置时也看得到专注在哪
             }
             .frame(minWidth: 340, maxWidth: .infinity).probe("middle")
@@ -60,7 +65,7 @@ struct TaskPanelView: View {
         case .later: return s.later.filter { !e.isAhead($0, model.now) }
         case .done: return e.doneByDay(model.now).flatMap { $0.items.map(\.item) }
         case .stray: return (e.sortedItems + s.later).filter(\.unsorted)
-        case .settings: return []
+        case .report, .settings: return []
         }
     }
 
@@ -71,13 +76,13 @@ struct TaskPanelView: View {
                 if x == .settings { Spacer() }
                 Button {
                     model.section = x
-                    if x != .settings, !items(x).contains(where: { $0.id == picked }) { picked = nil }
+                    if x != .settings, x != .report, !items(x).contains(where: { $0.id == picked }) { picked = nil }
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: x.icon.name).foregroundStyle(x.icon.color).frame(width: 18)
                         Text(x.rawValue)
                         Spacer(minLength: 4)
-                        if x != .settings {
+                        if x != .settings, x != .report {
                             Text("\(items(x).count)").font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim)
                         }
                     }
@@ -103,7 +108,19 @@ struct TaskPanelView: View {
         return all.first { $0.id == s.mainID } ?? all.first
     }
 
+    /// 从报表里打开一个任务：去它在的那一栏
+    private func reveal(_ id: UUID) {
+        picked = id
+        model.section = e.item(id) != nil ? .now : e.task(id).map { e.isAhead($0, model.now) ? .plan : .later } ?? .done
+    }
+
     private var list: some View {
+        ScrollViewReader { to in
+            rows.onAppear { if let picked { to.scrollTo(picked) } } // 从报表里打开的可能在很下面
+        }
+    }
+
+    private var rows: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text(section.rawValue).font(.system(size: 21, weight: .semibold))
@@ -116,13 +133,13 @@ struct TaskPanelView: View {
                 }
                 VStack(spacing: 5) {
                     if section == .done {
-                        let days = e.doneByDay(model.now)
+                        let days = e.doneByDay(model.now, also: picked)
                         ForEach(days) { day in
                             Text(day.title).font(.system(size: 12)).foregroundStyle(Look.dim)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.top, day.id == days.first?.id ? 0 : 10).probe("day." + day.title)
                             ForEach(day.items) { d in
-                                TaskCard(model: model, item: d.item, done: true, doneAt: d.at, on: d.id == shown?.id) { picked = d.id }
+                                TaskCard(model: model, item: d.item, done: true, doneAt: d.at, on: d.id == shown?.id) { picked = d.id }.probe("card." + d.item.name)
                             }
                         }
                         if days.isEmpty { empty("最近 7 天还没有完成的任务", "完成的任务按日期列在这里") }
@@ -202,7 +219,8 @@ struct TaskPanelView: View {
     private var stats: some View {
         let waiting = s.talks.filter { $0.isWaiting && e.owner(of: $0) != nil }.count
         return HStack(spacing: 0) {
-            stat(model.focusToday, "今天专注")
+            Button { model.openReport() } label: { stat(model.focusToday, "今天专注").contentShape(Rectangle()) }
+                .buttonStyle(.plain).help("看今天的专注报表").probe("stat.focus")
             stat("\(e.fullToday(model.now)) 轮", "今天完整")
             stat("\(waiting) 个", "等你处理")
             stat("\(e.doneToday(model.now).count) 个", "今天完成")
@@ -278,7 +296,9 @@ struct TaskPanelView: View {
     // MARK: 右边
 
     @ViewBuilder private var detail: some View {
-        if section == .settings {
+        if section == .report {
+            EmptyView()
+        } else if section == .settings {
             column(AgentSettings())
         } else if let it = shown {
             column(TaskDetail(model: model, item: it, done: e.task(it.id) == nil, stay: { picked = it.id }).id(it.id))
@@ -346,7 +366,7 @@ struct TaskCard: View {
         }
         .confirmationDialog("删除“\(item.name)”？", isPresented: $deleting) {
             Button("删除", role: .destructive) { model.act { $0.deleteTask(item.id) } }
-        } message: { Text("子任务和番茄钟记录会一起删掉，不能恢复。做完了的话，请勾完成。") }
+        } message: { Text("子任务会一起删掉，不能恢复。专注过的时间还算在专注报表里，只是认不出是哪个任务。做完了的话，请勾完成。") }
     }
 
     private var isDue: Bool { !done && item.due.map { $0 <= Engine.day(model.now) } ?? false }

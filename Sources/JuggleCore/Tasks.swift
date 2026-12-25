@@ -1,6 +1,6 @@
 import Foundation
 
-/// 不间断地专注在一件事上的一段。写下就不再改时长
+/// 不间断地专注在一件事上的一段。写下之后，时长只会改短：忘了结束的，改成实际结束的时间
 public struct Focus: Codable, Identifiable, Equatable {
     public var id: UUID
     /// 哪一轮里的
@@ -12,6 +12,8 @@ public struct Focus: Codable, Identifiable, Equatable {
     public var seconds: TimeInterval
     /// 这一轮定的时长，以后改了设置也不影响以前的
     public var length: TimeInterval
+    /// 特别长，但你说了没忘记结束
+    public var fine: Bool?
 
     public var end: Date { start.addingTimeInterval(seconds) }
 }
@@ -206,7 +208,7 @@ public extension Engine {
 
 public extension Engine {
     /// 同一轮的合成一个，按开始的先后排
-    private static func toms(_ list: [Focus]) -> [Tom] {
+    internal static func toms(_ list: [Focus]) -> [Tom] {
         var out: [UUID: Tom] = [:]
         for f in list {
             var t = out[f.round] ?? Tom(round: f.round, start: f.start, seconds: 0, length: f.length)
@@ -218,7 +220,7 @@ public extension Engine {
     }
 
     /// 正在走、还没记下来的那一段
-    private func running(_ now: Date) -> Focus? {
+    internal func running(_ now: Date) -> Focus? {
         guard let from = state.countingFrom, let round = state.round else { return nil }
         return Focus(id: state.segment ?? round, round: round, item: state.insertionID ?? state.mainID,
                      sub: state.insertion == nil ? state.mainSubID : nil, start: from,
@@ -262,14 +264,6 @@ public extension Engine {
             }
         }
         return out
-    }
-
-    /// 今天完整走了几轮。一轮分在几个任务上也算一轮
-    func fullToday(_ now: Date) -> Int {
-        let known = Set((open + state.done.map(\.item)).map(\.id) + [state.insertionID].compactMap { $0 }) // 删掉的不算
-        let from = Calendar.current.startOfDay(for: now).addingTimeInterval(-86400) // 跨过零点的一轮按开始那天算，往前多看一天
-        let all = state.focuses.filter { $0.start >= from && $0.item.map(known.contains) ?? false } + [running(now)].compactMap { $0 }
-        return Self.toms(all).filter { Calendar.current.isDate($0.start, inSameDayAs: now) }.map { Int(($0.seconds + 0.5) / max(1, $0.length)) }.reduce(0, +)
     }
 }
 

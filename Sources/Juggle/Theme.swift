@@ -34,6 +34,8 @@ enum Look {
     /// 左边选中的分类
     static let picked = pair(0xFFFFFF, 0x30313A)
     static let line = pair(0xEFEAE7, 0x30313A)
+    /// 几选一里选中的那格
+    static let segment = pair(0xFFFFFF, 0x4A4B56)
     static let dim = pair(0x6F6661, 0xA0A0AA)
     static let red = pair(0xC23B26, 0xFF6652)
     static let solid = pair(0xC23B26, 0xC23B26)
@@ -53,12 +55,70 @@ enum Look {
     static let tomRing = pair(0xDD4B37, 0xAB564B)
     static let tomHand = pair(0xFFFFFF, 0xFFEEEA)
     static let tomLeaf = pair(0x4A9C55, 0x6FA878)
+    /// 报表里不属于哪个任务的
+    static let mute = pair(0xCFC7C2, 0x5B5C67)
 
-    private static func pair(_ light: Int, _ dark: Int, _ lightAlpha: CGFloat = 1, _ darkAlpha: CGFloat = 1) -> Color {
+    fileprivate static func pair(_ light: Int, _ dark: Int, _ lightAlpha: CGFloat = 1, _ darkAlpha: CGFloat = 1) -> Color {
         func ns(_ v: Int, _ alpha: CGFloat) -> NSColor {
             NSColor(srgbRed: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: alpha)
         }
         return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? ns(dark, darkAlpha) : ns(light, lightAlpha) })
+    }
+}
+
+/// 一个任务在报表里的颜色：竖条和横条用 solid，日历上那一块的底用 fill，字用 ink
+struct Hue {
+    let solid, fill, over, ink: Color
+
+    /// 20 个轮着用，一样明快，挨着的几个差得远。先后就是领号的先后，别调
+    private static let light = [0x3B82F6, 0xFB8C3C, 0x12B886, 0xF06BA8, 0xF5B014, 0x8B5CF6, 0x14B5D0, 0xF4727F, 0x86C232, 0x5B6CF0,
+                                0xF7A072, 0x17B3A3, 0xCF74E4, 0xE6C229, 0x38AEF5, 0xE85D9B, 0x43BF6A, 0xA565EE, 0x8D9AB0, 0x8FA2FA]
+    private static let dark = [0x5B9BFF, 0xFF9F55, 0x34D0A0, 0xF984BB, 0xFBC02D, 0xA180FF, 0x35CBE2, 0xFF8A94, 0x9DD44C, 0x7B8AFF,
+                               0xFFB48C, 0x37CBBB, 0xDC8FF0, 0xEED04A, 0x5CC0FB, 0xF278B0, 0x5FD384, 0xB981FA, 0xA0ABBE, 0xA6B5FF]
+    private static let all = zip(light, dark).map { l, d in
+        let (a, b) = (shades(l, dark: false), shades(d, dark: true))
+        return Hue(solid: Look.pair(l, d), fill: Look.pair(a.fill, b.fill), over: Look.pair(a.over, b.over), ink: Look.pair(a.ink, b.ink))
+    }
+    /// 没记到任务上的
+    private static let none = Hue(solid: Look.mute, fill: Look.chip, over: Look.line, ink: Look.dim)
+
+    static func of(_ it: Item?) -> Hue { it?.color.map { all[$0 % all.count] } ?? none }
+
+    /// 底和字由它算出来：色相不变，深浅统一。黄色一带多给一点鲜艳，不然发土
+    static func shades(_ hex: Int, dark: Bool) -> (fill: Int, over: Int, ink: Int) {
+        let c = OKColor(hex), card = OKColor(dark ? 0x1D1D24 : 0xFFFFFF)
+        let near = max(0, 1 - abs(c.hue - 92) / 30)
+        return (c.with(light: (dark ? 0.34 : 0.93) + 0.025 * near, chroma: min((dark ? 0.065 : 0.05) + (dark ? 0.015 : 0.045) * near, c.chroma * 0.6)).hex,
+                OKColor(l: card.l + (c.l - card.l) * 0.32, a: card.a + (c.a - card.a) * 0.32, b: card.b + (c.b - card.b) * 0.32).hex,
+                c.with(light: dark ? 0.9 : 0.38, chroma: min(dark ? 0.06 : 0.11, c.chroma * 0.7)).hex)
+    }
+}
+
+/// OKLab：数字上一样深，看着也一样深
+private struct OKColor {
+    var l, a, b: Double
+
+    init(l: Double, a: Double, b: Double) { (self.l, self.a, self.b) = (l, a, b) }
+
+    init(_ hex: Int) {
+        func lin(_ shift: Int) -> Double { let v = Double(hex >> shift & 255) / 255; return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        let (r, g, bl) = (lin(16), lin(8), lin(0))
+        let x = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * bl)
+        let y = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * bl)
+        let z = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * bl)
+        self.init(l: 0.2104542553 * x + 0.7936177850 * y - 0.0040720468 * z, a: 1.9779984951 * x - 2.4285922050 * y + 0.4505937099 * z,
+                  b: 0.0259040371 * x + 0.7827717662 * y - 0.8086757660 * z)
+    }
+
+    var chroma: Double { hypot(a, b) }
+    var hue: Double { let d = atan2(b, a) * 180 / .pi; return d < 0 ? d + 360 : d }
+    func with(light: Double, chroma: Double) -> OKColor { OKColor(l: light, a: a / self.chroma * chroma, b: b / self.chroma * chroma) }
+
+    var hex: Int {
+        let x = pow(l + 0.3963377774 * a + 0.2158037573 * b, 3), y = pow(l - 0.1055613458 * a - 0.0638541728 * b, 3), z = pow(l - 0.0894841775 * a - 1.2914855480 * b, 3)
+        func byte(_ v: Double) -> Int { let c = min(1, max(0, v)); return Int(((c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055) * 255).rounded()) }
+        return byte(4.0767416621 * x - 3.3077115913 * y + 0.2309699292 * z) << 16 | byte(-1.2684380046 * x + 2.6097574011 * y - 0.3413193965 * z) << 8
+            | byte(-0.0041960863 * x - 0.7034186147 * y + 1.7076147010 * z)
     }
 }
 

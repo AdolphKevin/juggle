@@ -27,6 +27,8 @@ public struct Item: Codable, Identifiable, Equatable {
     public var repeats: Repeat?
     /// 新开一个对话就有了，你还没说它单独算，还是归到哪个任务下。这时 dirs 只记着在哪里说的，不把那个目录算给它
     public var unsorted = false
+    /// 报表里的颜色，第一次专注时领的号
+    public var color: Int?
 
     public init(id: UUID = UUID(), name: String, at now: Date, dirs: [String] = []) {
         self.id = id
@@ -54,13 +56,14 @@ public struct Item: Codable, Identifiable, Equatable {
         reminded = try c.decodeIfPresent(Int.self, forKey: .reminded) ?? 0
         repeats = try c.decodeIfPresent(Repeat.self, forKey: .repeats)
         unsorted = try c.decodeIfPresent(Bool.self, forKey: .unsorted) ?? false
+        color = try c.decodeIfPresent(Int.self, forKey: .color)
     }
 
     /// 单独算一个任务，只带着自己的对话，目录留给别人
     mutating func standAlone() { if unsorted { unsorted = false; dirs = [] } }
 }
 
-/// 已经结束的一件事，留着当天查看和恢复
+/// 已经结束的一件事，一直留着：最近几天的能恢复，更早的在报表里还认得出名字
 public struct Done: Codable, Identifiable, Equatable {
     public var id: UUID { item.id }
     public var item: Item
@@ -160,7 +163,7 @@ public struct State: Codable, Equatable {
     public var lap = 0
     /// 走完的每一轮。所有任务都看过之后的才留着
     public var laps: [Lap] = []
-    /// 专注过的每一段。只增不改，两台设备的放到一起就是全部
+    /// 专注过的每一段。只增不减，两台设备的放到一起就是全部
     public var focuses: [Focus] = []
     /// 这一轮里当过当前专注的事
     public var mainsThisClock: [UUID] = []
@@ -264,6 +267,8 @@ public final class Engine {
     public internal(set) var state: State
     private var lastRemoved: (item: Item, index: Int, wasMain: Bool, wasNext: Bool, sub: UUID?)?
     private var lastInsertion: Item?
+    /// 刚改短的一段专注，还能撤销
+    public internal(set) var shortened: Shortened?
 
     /// 晚了这么久才发现，说明电脑睡过或程序没开着
     static let sleepGap: TimeInterval = 120
@@ -345,7 +350,7 @@ public final class Engine {
 
     /// 彻底结束，拿走
     private func finish(_ item: Item, _ sessions: [String], _ now: Date) {
-        state.done.removeAll { $0.id == item.id || $0.at < now.addingTimeInterval(-7 * 86400) }
+        state.done.removeAll { $0.id == item.id }
         let next = successor(of: item, now: now)
         state.done.append(Done(item: item, at: now, sessions: sessions, nextTask: next?.id))
         // 编号是推出来的：放回来又完成一次，或者另一台设备也点了完成，都还是同一个
@@ -385,15 +390,17 @@ public final class Engine {
 
     /// 今天结束的事，最近的在前
     public func doneToday(_ now: Date) -> [Done] {
-        state.done.filter { Calendar.current.isDate($0.at, inSameDayAs: now) }.sorted { $0.at > $1.at }
+        let from = Calendar.current.startOfDay(for: now), to = Calendar.current.date(byAdding: .day, value: 1, to: from)!
+        return state.done.filter { $0.at >= from && $0.at < to }.sorted { $0.at > $1.at }
     }
 
-    /// 最近 7 天（含今天）完成的任务，按完成日期分组，最近的在前；没有完成任务的日子不列
-    public func doneByDay(_ now: Date) -> [DoneDay] {
+    /// 最近 7 天（含今天）完成的任务，按完成日期分组，最近的在前；没有完成任务的日子不列。
+    /// also：更早完成的，但正打开着看，也列出来
+    public func doneByDay(_ now: Date, also: UUID? = nil) -> [DoneDay] {
         let cal = Calendar.current
         let today = cal.startOfDay(for: now)
         let first = cal.date(byAdding: .day, value: -6, to: today)!
-        return Dictionary(grouping: state.done.filter { $0.at >= first }) { cal.startOfDay(for: $0.at) }
+        return Dictionary(grouping: state.done.filter { $0.at >= first || $0.id == also }) { cal.startOfDay(for: $0.at) }
             .sorted { $0.key > $1.key }
             .map { day, items in
                 let ago = cal.dateComponents([.day], from: day, to: today).day!
@@ -427,18 +434,12 @@ public final class Engine {
         return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
     }
 
-    /// 人一次只能专注一件事：两台设备上重叠的时间只算一遍
-    public func focusToday(_ now: Date) -> TimeInterval {
-        let from = Calendar.current.startOfDay(for: now), to = Calendar.current.date(byAdding: .day, value: 1, to: from)!
-        var spans = state.focuses.filter { $0.start > state.focusLogUntil }.map { ($0.start, $0.end) }
-        if let start = state.countingFrom { spans.append((start, max(start, now))) }
-        var total = state.focusLog[Self.day(now)] ?? 0, covered = Date.longAgo
-        for (start, end) in spans.filter({ $0.0 >= from && $0.0 < to }).sorted(by: { $0.0 < $1.0 }) where end > covered {
-            total += end.timeIntervalSince(max(start, covered))
-            covered = end
-        }
-        return total
-    }
+    /// 就是今天那份报表里的数，两处不会对不上
+    public func focusToday(_ now: Date) -> TimeInterval { today(now).total }
+    /// 今天完整走了几轮。一轮分在几个任务上也算一轮
+    public func fullToday(_ now: Date) -> Int { today(now).fulls }
+
+    private func today(_ now: Date) -> Report { report(from: Calendar.current.startOfDay(for: now), days: 1, now: now) }
 
     /// 从这一刻开始算新的一段
     private func count(from: Date) {
@@ -767,8 +768,12 @@ public final class Engine {
 
     public func owner(of t: Talk) -> UUID? {
         guard let id = owner(session: t.id, dir: t.dir) else { return nil }
-        // 重复任务做完那次之前的对话，不算到另起的下一次头上
-        if let d = state.done.last(where: { $0.nextTask == id }), t.saidAt ?? .distantPast <= d.at { return nil }
+        // 重复任务做完那次之前的对话，不算到另起的下一次头上。完成的越攒越多，只往回看到它最后说话那时
+        let said = t.saidAt ?? .distantPast
+        for d in state.done.reversed() {
+            if d.at < said { break }
+            if d.nextTask == id { return nil }
+        }
         return id
     }
 
@@ -958,6 +963,7 @@ public final class Engine {
     func forgetUndo() {
         if let r = lastRemoved, !state.done.contains(where: { $0.id == r.item.id }) { lastRemoved = nil }
         if let i = lastInsertion, !state.done.contains(where: { $0.id == i.id }) { lastInsertion = nil }
+        shortened = nil
     }
 
     private func completeLap(at: Date) {

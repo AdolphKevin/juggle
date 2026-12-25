@@ -31,6 +31,7 @@ public struct SharedTask: Codable, Identifiable, Equatable {
     public var unsorted: Bool
     public var subs: [SharedSub]
     public var nextTask: UUID?
+    public var color: Int?
     public var seenAt: Date
     public var editedAt: Date
 }
@@ -107,6 +108,7 @@ public extension Shared {
         for t in theirs.focuses {
             guard var m = all[t.id] else { all[t.id] = t; continue }
             m.seconds = min(m.seconds, t.seconds)
+            m.fine = m.fine ?? t.fine
             if let b = known[t.id], (m.item, m.sub) == (b.item, b.sub) { (m.item, m.sub) = (t.item, t.sub) }
             all[t.id] = m
         }
@@ -234,6 +236,7 @@ public extension Shared {
     internal mutating func inOrder() {
         let oldest = tasks.filter { $0.spot.place != .done }.map(\.seenAt).min() ?? .distantFuture
         laps.removeAll { $0.at <= oldest }
+        laps = Lap.within(focuses, laps, running: now.countingFrom.map { ($0, now.round) }) // 在一边改短了，另一边多出来的几轮也去掉
         tasks.sort { $0.id.uuidString < $1.id.uuidString }
         talks.sort { $0.id.uuidString < $1.id.uuidString }
         laps.sort { ($0.at, $0.round.uuidString, $0.n) < ($1.at, $1.round.uuidString, $1.n) }
@@ -257,10 +260,10 @@ private extension Merging {
 }
 
 extension SharedTask {
-    /// 看没看过不算改动，删掉的不会因为另一台设备看了一眼又回来
+    /// 看没看过、领到什么颜色不算改动，删掉的不会因为另一台设备看了一眼又回来
     func sameWork(as o: SharedTask) -> Bool {
         var o = o
-        (o.seenAt, o.editedAt) = (seenAt, editedAt)
+        (o.seenAt, o.editedAt, o.color) = (seenAt, editedAt, color)
         return self == o
     }
 
@@ -276,6 +279,7 @@ extension SharedTask {
         out.take(\.nextTask, t, base, later: later)
         if bell.at == t.bell.at { out.bell.stage = max(bell.stage, t.bell.stage) } else { out.take(\.bell, t, base, later: later) }
         out.subs = Shared.subs(base?.subs ?? [], subs, t.subs, later: later)
+        out.color = [color, t.color].compactMap { $0 }.min() // 两边各领了一个，留号小的
         out.seenAt = max(seenAt, t.seenAt)
         out.editedAt = max(editedAt, t.editedAt)
         return out
@@ -350,6 +354,7 @@ public extension Engine {
 
     /// 存盘前盖上改动时间。old 是上次存盘时的样子；ticking：这次只是走时，不是人动的
     func stamp(since old: State, at now: Date, ticking: Bool = false) {
+        paint()
         guard !ticking else { return }
         let before = Dictionary((old.items + old.later).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for it in open {
@@ -381,6 +386,7 @@ public extension Engine {
             (it.due, it.monthDay, it.repeats) = (t.plan.due, t.plan.monthDay, t.plan.repeats)
             (it.remind, it.reminded) = (t.bell.at, t.bell.stage)
             it.unsorted = t.unsorted
+            it.color = t.color
             it.subs = t.subs.map { s in
                 var sub = subs[s.id] ?? Sub(id: s.id, name: s.name)
                 if subs[s.id] == nil { sub.titleFrom = mine[s.id]?.titleFrom } // 在别处归过来的
@@ -441,7 +447,7 @@ extension SharedTask {
         self.init(id: it.id, name: it.name, note: it.note, spot: spot,
                   plan: Plan(due: it.due, monthDay: it.monthDay, repeats: it.repeats), bell: Bell(at: it.remind, stage: it.reminded),
                   unsorted: it.unsorted, subs: it.subs.map { SharedSub(id: $0.id, name: $0.name, done: $0.done, suggestedBy: $0.suggestedBy) },
-                  nextTask: next, seenAt: it.seenAt, editedAt: it.editedAt)
+                  nextTask: next, color: it.color, seenAt: it.seenAt, editedAt: it.editedAt)
     }
 }
 
