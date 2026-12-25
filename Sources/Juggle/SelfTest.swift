@@ -46,6 +46,8 @@ enum SelfTest {
                 for x in ["week", "month"] { await tap("report." + x, d.tasksWindow!); shot(d.tasksWindow!, "70-new-" + x) }
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "langs" {
                 await langs(d)
+            } else if ProcessInfo.processInfo.environment["JG_PART"] == "update" {
+                await update(d)
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "timeup" {
                 await timeUp(d)
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "panel" {
@@ -734,6 +736,86 @@ enum SelfTest {
         w.close()
     }
 
+    /// 检查更新：应用和发布的文件都是临时做的，不连 GitHub，也不真的重开
+    static func update(_ d: AppDelegate) async {
+        let u = d.updater, dir = URL(fileURLWithPath: ProcessInfo.processInfo.environment["JUGGLE_HOME"]!).appendingPathComponent("发 布"), fm = FileManager.default
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        @discardableResult func sh(_ s: String, _ args: String...) -> String {
+            let p = Process(), out = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", s, dir.path] + args; p.standardOutput = out; p.standardError = FileHandle.nullDevice
+            try! p.run(); let data = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+            return String(decoding: data, as: UTF8.self).trimmed
+        }
+        /// 做一份应用：放在哪、什么版本、谁的
+        func make(_ place: String, _ version: String, id: String = "t.juggle") {
+            sh(#"mkdir -p "$0/$1/Contents/MacOS"; printf '#!/bin/sh\necho %s\n' "$2" > "$0/$1/Contents/MacOS/Juggle"; chmod +x "$0/$1/Contents/MacOS/Juggle"; echo "<plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>Juggle</string><key>CFBundleIdentifier</key><string>$3</string><key>CFBundleShortVersionString</key><string>$2</string></dict></plist>" > "$0/$1/Contents/Info.plist"; codesign --force -s - "$0/$1""#, place, version, id)
+        }
+        func release(_ tag: String, _ version: String, id: String = "t.juggle", sum: String? = nil, broken: Bool = false) {
+            sh(#"rm -rf "$0/new" "$0/Juggle.zip""#); make("new/Juggle.app", version, id: id)
+            if broken { sh(#"echo x >> "$0/new/Juggle.app/Contents/MacOS/Juggle""#) } // 签名之后又被改过
+            let real = sh(#"ditto -ck --keepParent "$0/new/Juggle.app" "$0/Juggle.zip"; shasum -a 256 "$0/Juggle.zip" | cut -d' ' -f1"#)
+            let a: [String: Any] = ["tag_name": tag, "html_url": "https://example.com/notes", "assets": [["name": "Juggle.zip", "browser_download_url": dir.appendingPathComponent("Juggle.zip").absoluteString, "digest": "sha256:" + (sum ?? real)]]]
+            try! JSONSerialization.data(withJSONObject: a).write(to: dir.appendingPathComponent("latest.json"))
+        }
+        func settled() async { for _ in 0..<100 { await pause(0.1); if u.busy == nil { break } }; await pause(0.3) }
+        func running() -> String { sh(#""$0/放应用的/Juggle.app/Contents/MacOS/Juggle"; codesign --verify --deep --strict "$0/放应用的/Juggle.app" || echo 签名坏了"#) }
+        var opened: [URL] = []
+        make("放应用的/Juggle.app", "0.1.9")
+        u.app = dir.appendingPathComponent("放应用的/Juggle.app"); u.source = dir.appendingPathComponent("latest.json"); u.reopen = { opened.append($0) }
+        d.openTasks(); await pause(0.5)
+        guard let w = d.tasksWindow else { check("打开任务面板", false); return }
+        NSApp.accessibilitySetValue(true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
+        func has(_ s: String) -> Bool { said(w).contains(s) }
+
+        print("检查")
+        await tap("section.settings", w); w.setContentSize(NSSize(width: 1080, height: 1040)); await pause(0.4)
+        check("写着现在的版本", has("Juggle 0.1.9") && Probe.frame("set.update") != nil)
+        await tap("set.update", w); await settled()
+        check("问不到，说没连上", has("没连上 GitHub，稍后再试") && u.release == nil); shot(w, "90-offline")
+        u.check(quietly: true); await settled()
+        check("自己去问的没连上，不说话", u.problem == nil && !has("没连上 GitHub，稍后再试"))
+        u.check(quietly: true); u.check(); await settled()
+        check("自己去问的还没回来，这时手动点了，没连上也要说", has("没连上 GitHub，稍后再试"))
+        try! Data("<html>稍后再来</html>".utf8).write(to: dir.appendingPathComponent("latest.json")); u.check(); await settled()
+        check("连上了但答得不对，不说成没连上", has("GitHub 没有给出最新的版本，稍后再试") && u.release == nil)
+        release("v0.1.9", "0.1.9"); await tap("set.update", w); await settled()
+        check("没有更新的，说已经是最新版", has("已经是最新版") && u.release == nil && Probe.frame("side.update") == nil); shot(w, "91-latest")
+        await tap("section.now", w); release("v0.1.10", "0.1.10")
+        UserDefaults.standard.set(false, forKey: Updater.autoKey); u.checkIfDue(Date().addingTimeInterval(90000)); await settled()
+        check("关掉自动检查，就不问", u.release == nil)
+        UserDefaults.standard.set(true, forKey: Updater.autoKey); u.checkIfDue(Date().addingTimeInterval(3600)); await settled()
+        check("一天之内不重复问", u.release == nil)
+        u.checkIfDue(Date().addingTimeInterval(90000)); await settled()
+        check("过了一天自己去问，有新版只在设置旁边写一句", u.release?.version == "0.1.10" && Probe.frame("side.update") != nil && d.model.section == .now && w.attachedSheet == nil && d.model.notice == nil); shot(w, "92-side")
+        w.setContentSize(NSSize(width: 1080, height: 600)); await pause(0.3); await tap("section.settings", w); await pause(0.5)
+        let at = Probe.frame("set.update"), mid = Probe.frame("middle")
+        check("窗口矮，点进设置也直接看到更新按钮", at.map { a in mid.map { a.minY >= $0.minY && a.maxY <= $0.maxY } ?? false } == true, "\(String(describing: at)) \(String(describing: mid))"); shot(w, "93-found")
+        w.setContentSize(NSSize(width: 1080, height: 1040)); await pause(0.4)
+        check("按钮写明更新到哪一版", has("更新到 0.1.10"))
+
+        print("不对的不换")
+        let before = running()
+        release("v0.1.10", "0.1.10", sum: String(repeating: "0", count: 64)); u.check(); await settled(); await tap("set.update", w); await settled()
+        check("校验值对不上，不换，也不重开", running() == before && opened.isEmpty && has("下载的文件不对，没有更新。可以再试一次"), running()); shot(w, "94-damaged")
+        for (why, id, version, broken) in [("签名坏了", "t.juggle", "0.1.10", true), ("是别的应用", "t.other", "0.1.10", false), ("里面的版本对不上", "t.juggle", "0.1.8", false)] {
+            release("v0.1.10", version, id: id, broken: broken); u.check(); await settled(); u.install(); await settled()
+            check("\(why)，不换", running() == before && opened.isEmpty && { if case .damaged? = u.problem { return true } else { return false } }())
+        }
+        release("v0.1.10", "0.1.10"); u.check(); await settled()
+        sh(#"mv "$0/Juggle.zip" "$0/away.zip""#); u.install(); await settled()
+        check("下载不到，不换", running() == before && opened.isEmpty && u.problem != nil && u.release != nil); sh(#"mv "$0/away.zip" "$0/Juggle.zip""#)
+        sh(#"chmod 555 "$0/放应用的""#); u.install(); await settled()
+        check("所在的文件夹写不进去，说要手动换", running() == before && opened.isEmpty && has("Juggle 放在现在的位置换不了，请手动下载替换")); sh(#"chmod 755 "$0/放应用的""#)
+
+        print("换上新版")
+        await tap("set.update", w); await settled()
+        check("换成了新版，签名完整", running() == "0.1.10", running())
+        check("换完重开的就是它", opened == [u.app])
+        check("旁边不留别的东西", sh(#"ls -A "$0/放应用的""#) == "Juggle.app", sh(#"ls -A "$0/放应用的""#))
+        UserDefaults.standard.removeObject(forKey: Updater.autoKey)
+        w.close()
+    }
+
     /// 每种语言把主要的几页走一遍。任务名都是英语，除中文、日语外，界面上还有汉字就是漏翻了
     static func langs(_ d: AppDelegate) async {
         let m = d.model
@@ -755,6 +837,11 @@ enum SelfTest {
         await knock("UserPromptSubmit", "w1", "/w/site")
         await knock("Stop", "w1", "/w/site", "Two drafts are ready, pick one")
         _ = cli(["connect", "claude"]); _ = cli(["connect", "gemini", "--title", "Gemini CLI"])
+        let fake = URL(fileURLWithPath: ProcessInfo.processInfo.environment["JUGGLE_HOME"]!).appendingPathComponent("fake/Contents")
+        try! FileManager.default.createDirectory(at: fake, withIntermediateDirectories: true)
+        try! PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": "0.1.9"], format: .xml, options: 0).write(to: fake.appendingPathComponent("Info.plist"))
+        try! Data(#"{"tag_name":"v0.1.10","html_url":"https://example.com/notes","assets":[{"name":"Juggle.zip","browser_download_url":"file:///nowhere","digest":"sha256:00"}]}"#.utf8).write(to: fake.appendingPathComponent("latest.json"))
+        d.updater.app = fake.deletingLastPathComponent(); d.updater.source = fake.appendingPathComponent("latest.json"); d.updater.check(); await pause(0.3) // 有新版时字最多
         d.openTasks(); await pause(0.5)
         NSApp.accessibilitySetValue(true, forAttribute: .init(rawValue: "AXEnhancedUserInterface")) // 不说有人在读屏，SwiftUI 就不准备这些字
         guard let w = d.tasksWindow else { check("打开任务面板", false); return }

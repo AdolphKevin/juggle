@@ -20,7 +20,7 @@ quiet() {
   echo "一直有人在用电脑，用键盘的两段没有跑"; return 3
 }
 
-# 各段互不依赖，各用一份数据。agents、timeup、report、langs 不用键盘，其余两段会激活窗口
+# 各段互不依赖，各用一份数据。agents、timeup、report、langs、update 不用键盘，其余两段会激活窗口
 part() {
 DATA=$(mktemp -d)
 python3 - "$DATA/state.json" $1 <<'P'
@@ -123,11 +123,12 @@ langs() {
 }
 [[ $2 == langs && -z $JG_LANGS ]] && { langs; exit $?; }
 [[ -n "$2" ]] && { part $2; exit $?; } # 只跑一段：./selftest.sh 截图目录 timeup
-A=$(mktemp); B=$(mktemp); C=$(mktemp); D=$(mktemp); E=$(mktemp); G=$(mktemp); CODE=0
+A=$(mktemp); B=$(mktemp); C=$(mktemp); D=$(mktemp); E=$(mktemp); G=$(mktemp); H=$(mktemp); CODE=0
 part agents > $B 2>&1 & P2=$!
 part timeup > $C 2>&1 & P3=$!
 part report > $E 2>&1 & P4=$!
 langs > $G 2>&1 & P5=$!
+part update > $H 2>&1 & P6=$!
 # 这两段都要激活窗口，一段接一段，不然互相抢键盘
 quiet || CODE=3
 if [[ $CODE == 0 ]]; then
@@ -138,4 +139,5 @@ wait $P2 || CODE=1; cat $B
 wait $P3 || CODE=1; cat $C
 wait $P4 || CODE=1; cat $E
 wait $P5 || CODE=1; cat $G
+wait $P6 || CODE=1; cat $H
 exit $CODE

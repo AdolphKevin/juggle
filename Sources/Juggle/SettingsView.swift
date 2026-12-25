@@ -8,6 +8,7 @@ import JuggleText
 /// 设置的中间一栏：和专注有关的。版式和任务列表一样，改了立刻生效，没有“保存”
 struct SettingsView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var updater: Updater
     @ObservedObject var hotKey: HotKey
 
     @AppStorage(Chime.key(.focusEnd)) private var focusTone = Chime.standard(.focusEnd).rawValue
@@ -16,10 +17,11 @@ struct SettingsView: View {
     @SwiftUI.State private var soundError: String?
     @SwiftUI.State private var spoken = Speech.choice
     @AppStorage(Theme.key) private var theme = Theme.system.rawValue
+    @AppStorage(Updater.autoKey) private var autoUpdate = true
 
     var body: some View {
         let s = model.state
-        ScrollView {
+        ScrollViewReader { to in ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text(L("设置")).font(.system(size: 21, weight: .semibold))
                 VStack(alignment: .leading, spacing: 6) {
@@ -60,6 +62,7 @@ struct SettingsView: View {
                 group(L("主题")) {
                     HStack(spacing: 5) { ForEach(Theme.allCases, id: \.self) { themeTile($0) } }
                 }
+                if let mine = updater.mine { update(mine).id("update") }
                 group(L("语言")) {
                     row("globe", L("界面语言")) {
                         Picker(L("界面语言"), selection: Binding(get: { spoken }, set: { spoken = $0; Speech.choose($0) })) {
@@ -74,7 +77,45 @@ struct SettingsView: View {
             }
             .padding(18)
         }
+        .onAppear { if updater.show || updater.release != nil { reveal(to) } } // 有新版时点进设置，多半就是来更新的
+        .onChange(of: updater.show) { if updater.show { reveal(to) } }
+        }
         .onDisappear { hotKey.stopRecording() }
+    }
+
+    // MARK: 更新
+
+    private func reveal(_ to: ScrollViewProxy) {
+        updater.show = false
+        DispatchQueue.main.async { to.scrollTo("update", anchor: .center) } // 刚打开时还没排好版
+    }
+
+    private func update(_ mine: String) -> some View {
+        group(L("更新")) {
+            row("arrow.down.circle", "Juggle " + mine) {
+                switch updater.busy {
+                case .checking?: Text(L("正在检查…")).foregroundStyle(Look.dim)
+                case .installing?: ProgressView().controlSize(.small); Text(L("正在下载…")).foregroundStyle(Look.dim)
+                case nil:
+                    if let r = updater.release {
+                        Button(L("更新到 {1}", r.version)) { updater.install() }.buttonStyle(PanelButton(primary: true)).probe("set.update")
+                    } else {
+                        Button(L("检查更新")) { updater.check() }.buttonStyle(PanelButton()).probe("set.update")
+                    }
+                }
+            }
+            if let p = updater.problem { note(p.text, alarm: true) }
+            if let r = updater.release {
+                if updater.problem == nil { note(L("更新时会重开 Juggle，正在计的这一轮接着走")) }
+                Link(destination: r.page) { Text(L("看看这一版改了什么")).underline() }.font(.system(size: 12)).foregroundStyle(Look.dim).probe("set.update.page")
+            } else if updater.isLatest, updater.problem == nil, updater.busy == nil {
+                note(L("已经是最新版"))
+            }
+            row("clock.arrow.circlepath", L("每天自动检查")) {
+                Toggle(L("每天自动检查"), isOn: $autoUpdate).toggleStyle(.switch).controlSize(.small).tint(Look.red).labelsHidden().probe("set.update.auto")
+            }
+            note(L("只向 GitHub 问最新的版本号，不带你的任何数据"))
+        }
     }
 
     // MARK: 版式

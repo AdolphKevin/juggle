@@ -14,6 +14,12 @@ Juggle 是一个 macOS 应用：任务面板里管理全部任务，菜单栏上
 
 需要 macOS 14 以上和 Apple 芯片。
 
+### 更新
+
+有新版时，任务面板左下角的“设置”旁边会写“有新版”，不弹窗。点进去按“更新到 x.x.x”，它会下载、核对、换上，再重开；任务、专注记录都在，正在计的这一轮接着走。也可以从菜单 Juggle ▸ 检查更新… 自己查。
+
+Juggle 打开时、之后每天一次，向 GitHub 问最新的版本号，不带你的任何数据（和打开网页一样，GitHub 看得到你的 IP 地址）。不想要，就在设置里关掉“每天自动检查”。0.1.1 和更早的版本没有这个功能，要先手动换一次。
+
 ## 为什么需要它
 
 有了 AI，一个人可以同时推进好几个任务：这边等 AI 写代码，那边定方案，中间还要给同事整理一份设计。AI 可以同时跑很多个，人的注意力一次只能放在一个上。
@@ -114,7 +120,7 @@ Juggle 是一个 macOS 应用：任务面板里管理全部任务，菜单栏上
 - **只说事实，不替你判断。** 告诉你几轮没看，不说哪个更急。只有你自己定的提醒才会响。
 - **只管你自己手上的。** 可以定日期和提醒，但没有负责人和优先级，团队的计划留在原来的工具里。
 - **不绑定工具。** 任何 Agent 只要能在“你说话”和“它停下”时执行一条命令，就能把自己接进来。Juggle 不改任何 Agent 的配置。
-- **数据留在本机。** 不联网，不保存你对 Agent 说的话，只读它给对话起的标题。交给 Agent 的话先存在本机，对话一打开就删掉。
+- **数据留在本机。** 联网只为检查更新，不上传任何数据；不保存你对 Agent 说的话，只读它给对话起的标题。交给 Agent 的话先存在本机，对话一打开就删掉。
 
 ## 用词
 
@@ -168,7 +174,7 @@ Juggle 自己不做分析。想知道时间花在哪、专注得怎么样，问�
 
 界面文字在代码里直接写中文，外面套 `L(…)`；译文在 `Sources/JuggleText`，每种语言一个文件，加一句就要每个文件都补上。写法见 `Text.swift`。
 
-写给 Agent 的接入说明在 `Sources/JuggleHooks/Guide.swift`，登记在 `Connection.swift`，安装脚本是 `install.sh`。计时和 Agent 状态的规则在 `Sources/JuggleCore/Engine.swift`，子任务、番茄钟、日期和派活的规则在 `Tasks.swift`，专注报表的在 `Report.swift`。哪些数据可以给别的设备、两边都改了听谁的，在 `Shared.swift`；还没有接 iCloud。界面设计稿是 `docs/task-panel-design.html` 和 `docs/focus-report-design.html`。数据在 `~/Library/Application Support/Juggle/state.json`，不联网；旧格式第一次打开会升级，原样留在旁边的 `state-before-sync.json`。
+写给 Agent 的接入说明在 `Sources/JuggleHooks/Guide.swift`，登记在 `Connection.swift`，安装脚本是 `install.sh`。计时和 Agent 状态的规则在 `Sources/JuggleCore/Engine.swift`，子任务、番茄钟、日期和派活的规则在 `Tasks.swift`，专注报表的在 `Report.swift`。哪些数据可以给别的设备、两边都改了听谁的，在 `Shared.swift`；还没有接 iCloud。界面设计稿是 `docs/task-panel-design.html` 和 `docs/focus-report-design.html`。数据在 `~/Library/Application Support/Juggle/state.json`，不上传；旧格式第一次打开会升级，原样留在旁边的 `state-before-sync.json`。
 
 ## 许可证
 

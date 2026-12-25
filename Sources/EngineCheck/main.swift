@@ -640,8 +640,23 @@ scene("旧数据") {
     }
 }
 
+func releaseChecks() {
+    scene("认得出新版") {
+        func answer(_ tag: String, file: String = "Juggle.zip", digest: String = #""sha256:AB12""#) -> Release? {
+            Release(Data(#"{"tag_name":"\#(tag)","html_url":"https://x.test/r","assets":[{"name":"a.txt","browser_download_url":"https://x.test/a","digest":null},{"name":"\#(file)","browser_download_url":"https://x.test/z","digest":\#(digest)}]}"#.utf8))
+        }
+        let r = answer("v0.1.2")
+        check("版本号、下载地址、校验值都读得出", r?.version == "0.1.2" && r?.zip.path == "/z" && r?.page.path == "/r" && r?.sha256 == "ab12")
+        check("按数字比，不按字比", answer("v0.1.10")!.isNewer(than: "0.1.9") && !answer("v0.1.9")!.isNewer(than: "0.1.10"))
+        check("一样的、更旧的都不算新", !r!.isNewer(than: "0.1.2") && !r!.isNewer(than: "0.2") && !r!.isNewer(than: "1.0"))
+        check("少写一位当作零", !answer("v0.1.0")!.isNewer(than: "0.1") && r!.isNewer(than: "0.1"))
+        check("没有安装包、没有校验值、版本号认不出的，都不算", answer("v0.1.2", file: "别的.zip") == nil && answer("v0.1.2", digest: "null") == nil && answer("nightly") == nil && answer("v0.1.2-beta") == nil && Release(Data("<html>".utf8)) == nil)
+    }
+}
+
 upgradeChecks()
 deviceChecks()
+releaseChecks()
 reportChecks()
 randomChecks(0..<300)
 

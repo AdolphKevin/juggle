@@ -8,6 +8,7 @@ import JuggleText
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     let model = AppModel()
+    let updater = Updater()
     private(set) var statusItem: NSStatusItem!
     private(set) var clockPanel: FloatingPanel!
     private(set) var capturePanel: FloatingPanel?
@@ -95,13 +96,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         #if SELFTEST
         if Self.staysBack { return }
+        #else
+        updater.start()
         #endif
         showPanel(activate: false) // 平常打开时系统会把它带到前面；在后台打开的就留在后面
     }
 
     #if SELFTEST
     /// 这几段不抢正在用电脑的人的键盘
-    private static let staysBack = ["agents", "look", "looks", "timeup", "report", "reportnew", "langs"].contains(ProcessInfo.processInfo.environment["JG_PART"])
+    private static let staysBack = ["agents", "look", "looks", "timeup", "report", "reportnew", "langs", "update"].contains(ProcessInfo.processInfo.environment["JG_PART"])
     #endif
 
     // MARK: 菜单栏
@@ -271,12 +274,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         showPanel()
     }
 
+    @objc private func checkUpdate() {
+        updater.show = true
+        openSettings()
+        updater.check()
+    }
+
     private func showPanel(activate: Bool = true) {
         hideClock()
         if tasksWindow == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 748),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
-            w.contentViewController = NSHostingController(rootView: TaskPanelView(model: model, hotKey: hotKey))
+            w.contentViewController = NSHostingController(rootView: TaskPanelView(model: model, updater: updater, hotKey: hotKey))
             w.title = "Juggle"
             w.titlebarAppearsTransparent = true // 标题栏和下面同色，不留一条灰
             w.titleVisibility = .hidden
@@ -329,6 +338,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         [
             menu("Juggle", [
                 std(L("关于 Juggle"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+                item(L("检查更新…"), #selector(checkUpdate), ""),
                 .separator(),
                 item(L("设置…"), #selector(openSettings), ","),
                 .separator(),

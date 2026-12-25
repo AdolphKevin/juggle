@@ -34,6 +34,7 @@ struct TaskPanelView: View {
     }
 
     @ObservedObject var model: AppModel
+    @ObservedObject var updater: Updater
     let hotKey: HotKey
 
     @SwiftUI.State private var picked: UUID?
@@ -50,7 +51,7 @@ struct TaskPanelView: View {
             sidebar.frame(width: Lang.current.isCompact ? 176 : 196)
             VStack(spacing: 0) {
                 switch section {
-                case .settings: SettingsView(model: model, hotKey: hotKey)
+                case .settings: SettingsView(model: model, updater: updater, hotKey: hotKey)
                 case .report: ReportView(model: model, open: reveal).id(Lang.current)
                 default: list.id(Lang.current)
                 }
@@ -98,6 +99,8 @@ struct TaskPanelView: View {
                         Spacer(minLength: 4)
                         if x != .settings, x != .report {
                             Text("\(items(x).count)").font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim)
+                        } else if x == .settings, updater.release != nil {
+                            Text(L("有新版")).font(.system(size: 12, weight: .medium)).foregroundStyle(Look.red).lineLimit(1).fixedSize().probe("side.update")
                         }
                     }
                     .padding(.horizontal, 10).frame(height: 36)
