@@ -12,6 +12,9 @@ struct TaskDetail: View {
     var stay: () -> Void
 
     @SwiftUI.State private var renaming = false
+    @FocusState private var adding: Bool
+    @SwiftUI.State private var deleting = false
+    @SwiftUI.State private var ignoring: String?
     @SwiftUI.State private var draft = ""
     @SwiftUI.State private var expandedTalks = false
     @SwiftUI.State private var handing: Sub?
@@ -20,29 +23,58 @@ struct TaskDetail: View {
     private var e: Engine { model.engine }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 6) {
-                    if !done { FocusButton(model: model, item: item, near: true, say: $hint).probe("head.play." + item.name).padding(.leading, -6).padding(.top, -2) }
-                    VStack(alignment: .leading, spacing: 4) {
-                        EditableName(name: item.name, size: 17, weight: .semibold, struck: done, editing: $renaming) { n in model.act { $0.rename(item.id, to: n) } }
-                            .onTapGesture(count: 2) { if !done { renaming = true } }
-                        TaskLine(model: model, item: item, done: done, showWords: false).explained(by: hint)
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .top, spacing: 6) {
+                        if !done { FocusButton(model: model, item: item, near: true, say: $hint).probe("head.play." + item.name).padding(.leading, -6).padding(.top, -2) }
+                        VStack(alignment: .leading, spacing: 4) {
+                            EditableName(name: item.name, size: 17, weight: .semibold, struck: done, editing: $renaming) { n in model.act { $0.rename(item.id, to: n) } }
+                                .onTapGesture(count: 2) { if !done { renaming = true } }
+                            TaskLine(model: model, item: item, done: done, showWords: false).explained(by: hint)
+                        }
+                        Spacer(minLength: 0)
+                        TaskActions(model: model, item: item, done: done, say: $hint, tag: "head.").padding(.top, -3).padding(.trailing, -6)
                     }
-                    Spacer(minLength: 0)
-                    TaskActions(model: model, item: item, done: done, say: $hint, tag: "head.").padding(.top, -3).padding(.trailing, -6)
+                    .contentShape(Rectangle())
+                    .contextMenu { TaskMenu(model: model, item: item, rename: { renaming = true }, stay: stay) }
+                    if !done { NoteField(model: model, item: item, label: L("做到哪了")) }
+                    else if !item.note.isEmpty { Text(L("做到：{1}", item.note)).foregroundStyle(Look.dim) }
+                    if !done { Divider(); plan }
+                    Divider()
+                    focus
+                    Divider()
+                    subs
+                    if !done { talks }
                 }
-                if !done { NoteField(model: model, item: item, label: L("做到哪了")) }
-                else if !item.note.isEmpty { Text(L("做到：{1}", item.note)).foregroundStyle(Look.dim) }
-                if !done { Divider(); plan }
-                Divider()
-                focus
-                Divider()
-                subs
-                if !done { talks }
+                .padding(16)
             }
-            .padding(16)
+            .onChange(of: model.detailRequest, initial: true) {
+                guard let request = model.detailRequest, request.id == item.id else { return }
+                stay()
+                model.detailRequest = nil
+                switch request.action {
+                case .rename: renaming = true
+                case .add:
+                    scroll.scrollTo("newSub", anchor: .bottom)
+                    DispatchQueue.main.async { adding = true }
+                case .delete: deleting = true
+                case .ignore: ignoring = e.ignorableDir(item.id)
+                }
+            }
         }
+        .confirmationDialog(L("删除“{1}”？", item.name), isPresented: $deleting) {
+            Button(L("删除"), role: .destructive) { model.act { $0.deleteTask(item.id) } }
+            Button(L("取消"), role: .cancel) {}
+        } message: { Text(L("子任务会一起删掉，不能恢复。专注过的时间还算在专注报表里，只是认不出是哪个任务。做完了的话，请勾完成。")) }
+        .confirmationDialog(L("以后不把“{1}”里的对话算成任务？", ((ignoring ?? "") as NSString).lastPathComponent),
+                            isPresented: Binding(get: { ignoring != nil }, set: { if !$0 { ignoring = nil } }), presenting: ignoring) { dir in
+            Button(L("忽略"), role: .destructive) {
+                guard e.ignorableDir(item.id) == dir else { return }
+                withAnimation(.snappy) { model.act { $0.ignore(item.id) } }
+            }
+            Button(L("取消"), role: .cancel) {}
+        } message: { _ in Text(L("“{1}”会一起删掉，找不回来；专注过的时间还算在专注报表里。目录以后可以在“设置”里恢复。", item.name)) }
         .sheet(item: $handing) { HandoffSheet(model: model, item: item, sub: $0) }
     }
 
@@ -52,7 +84,7 @@ struct TaskDetail: View {
             Divider()
             VStack(alignment: .leading, spacing: 4) {
                 Text(L("对话")).fontWeight(.semibold)
-                if !item.unsorted && !item.dirs.isEmpty {
+                if !item.dirs.isEmpty {
                     Text(L("在 {1} 里新开的对话会自动算进来", item.dirNames))
                         .font(.system(size: 12)).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true)
                 }
@@ -60,14 +92,22 @@ struct TaskDetail: View {
                     HStack(alignment: .top, spacing: 6) {
                         TalkButton(model: model, talk: talk)
                         Spacer(minLength: 0)
-                        if !item.unsorted {
-                            IconMenu(icon: Icon.move, hint: L("归类：只动这个对话")) {
+                        if e.canMove(talk, from: item) {
+                            IconMenu(icon: Icon.move, hint: L("只把这个对话归到别的任务")) {
                                 TalkChoices(model: model, item: item, talk: talk)
                             }
                             .probe("talk.move." + talk.displayName).padding(.trailing, -6).padding(.top, -5)
                         }
                     }
                     .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        Button(L("打开对话")) { model.reveal(talk) }
+                        if e.canMove(talk, from: item) {
+                            Divider()
+                            TalkChoices(model: model, item: item, talk: talk)
+                        }
+                    }
                     Divider()
                 }
                 if !expandedTalks && list.count > 5 {
@@ -88,9 +128,7 @@ struct TaskDetail: View {
                     clear(L("清掉日期")) { $0.setDue(item.id, nil) }
                 } else {
                     Menu(L("无")) {
-                        Button(L("今天")) { due(0) }
-                        Button(L("明天")) { due(1) }
-                        Button(L("下周一")) { due((9 - Calendar.current.component(.weekday, from: Date())) % 7 == 0 ? 7 : (9 - Calendar.current.component(.weekday, from: Date())) % 7) }
+                        DateChoices(model: model, item: item, stay: stay)
                     }
                     .menuStyle(.borderlessButton).fixedSize()
                 }
@@ -101,19 +139,14 @@ struct TaskDetail: View {
                     clear(L("清掉提醒")) { $0.setRemind(item.id, nil) }
                 } else {
                     Menu(L("无")) {
-                        Button(L("1 小时后")) { model.act { $0.setRemind(item.id, Date().addingTimeInterval(3600)) } }
-                        if Calendar.current.component(.hour, from: Date()) < 18 { Button(L("今天") + " 18:00") { remind(0, 18) } }
-                        Button(L("明天") + " 10:00") { remind(1, 10) }
+                        ReminderChoices(model: model, item: item)
                     }
                     .menuStyle(.borderlessButton).fixedSize()
                 }
             }
             planRow("arrow.clockwise", L("重复")) {
-                Picker("", selection: Binding(get: { item.repeats }, set: { r in change { $0.setRepeat(item.id, r) } })) {
-                    Text(L("不重复")).tag(Repeat?.none)
-                    ForEach(Repeat.allCases, id: \.self) { Text(Days.title($0)).tag(Repeat?.some($0)) }
-                }
-                .labelsHidden().fixedSize()
+                RepeatChoices(model: model, item: item, stay: stay)
+                    .labelsHidden().fixedSize()
             }
             if let r = item.repeats, let d = item.due {
                 Text(L("完成后自动排到 {1}", Days.name(Engine.nextDue(d, r, monthDay: item.monthDay, now: model.now), now: model.now)))
@@ -139,38 +172,46 @@ struct TaskDetail: View {
 
     private func change(_ change: @escaping (Engine) -> Void) { stay(); withAnimation(.snappy) { model.act(change) } }
 
-    private func due(_ days: Int) {
-        change { $0.setDue(item.id, Engine.day(Calendar.current.date(byAdding: .day, value: days, to: Date())!)) }
-    }
-
-    private func remind(_ days: Int, _ hour: Int) {
-        let day = Calendar.current.date(byAdding: .day, value: days, to: Date())!
-        model.act { $0.setRemind(item.id, Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: day)) }
-    }
-
     // MARK: 番茄钟
 
     private var focus: some View {
-        let toms = e.toms(item, now: model.now), dials = e.dials(item, now: model.now)
-        let total = toms.reduce(0) { $0 + $1.seconds }
-        let inSubs = item.subs.reduce(0) { $0 + e.toms($1, now: model.now).reduce(0) { $0 + $1.seconds } }
-        let full = dials.filter { $0.part >= 1 }.count
+        let live = model.state.mainID == item.id && model.state.countingFrom != nil && model.state.insertion == nil
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(L("番茄钟")).fontWeight(.semibold)
                 Spacer()
-                Text(total < 1 ? L("还没专注过") : L("{1} 轮完整，{2}", full, AppModel.span(total))).font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim)
-            }
-            if !dials.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 16, maximum: 16), spacing: 4)], alignment: .leading, spacing: 4) {
-                    ForEach(dials) { DialView(dial: $0, size: 16) }
-                }
-            }
-            if inSubs >= 60 {
-                Text(total - inSubs >= 60 ? L("子任务 {1}，没分到子任务 {2}", AppModel.span(inSubs), AppModel.span(total - inSubs)) : L("子任务 {1}", AppModel.span(inSubs)))
+                Timed(model: model, active: live, read: { summary }) { Text($0) }
                     .font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim)
             }
+            Timed(model: model, active: live, read: { e.dials(item, now: model.now) }) { dials in
+                if !dials.isEmpty {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 16, maximum: 16), spacing: 4)], alignment: .leading, spacing: 4) {
+                        ForEach(dials) { DialView(dial: $0, size: 16) }
+                    }
+                }
+            }
+            if !item.subs.isEmpty {
+                Timed(model: model, active: live, read: { breakdown }) { text in
+                    if let text { Text(text).font(.system(size: 12)).monospacedDigit().foregroundStyle(Look.dim) }
+                }
+            }
         }
+    }
+
+    private var total: TimeInterval { e.toms(item, now: model.now).reduce(0) { $0 + $1.seconds } }
+
+    private var summary: String {
+        let seconds = total
+        guard seconds >= 1 else { return L("还没专注过") }
+        let full = e.dials(item, now: model.now).filter { $0.part >= 1 }.count
+        return L("{1} 轮完整，{2}", full, AppModel.span(seconds))
+    }
+
+    private var breakdown: String? {
+        let inSubs = item.subs.reduce(0) { $0 + e.toms($1, now: model.now).reduce(0) { $0 + $1.seconds } }
+        guard inSubs >= 60 else { return nil }
+        let own = total - inSubs
+        return own >= 60 ? L("子任务 {1}，没分到子任务 {2}", AppModel.span(inSubs), AppModel.span(own)) : L("子任务 {1}", AppModel.span(inSubs))
     }
 
     // MARK: 子任务
@@ -193,7 +234,7 @@ struct TaskDetail: View {
                     .textFieldStyle(.plain).padding(.horizontal, 10).frame(height: 34)
                     .inset()
                     .onSubmit { model.act { $0.addSub(item.id, draft) }; draft = "" }
-                    .probe("newSub").padding(.top, 12)
+                    .focused($adding).id("newSub").probe("newSub").padding(.top, 12)
             }
         }
     }
@@ -211,10 +252,9 @@ private struct TalkButton: View {
 
     @SwiftUI.State private var overLine = false
 
-    private var line: (label: String, text: String, color: Color) {
+    private func line(_ ago: String) -> (label: String, text: String, color: Color) {
         let who = Launcher.title(talk.agent)
         if talk.running {
-            let ago = talk.saidAt.map { AppModel.span(model.now.timeIntervalSince($0)) } ?? ""
             return (L("AI 处理中"), who + " " + ago, Look.run)
         }
         let said = talk.text.isEmpty ? who : L("{1}：{2}", who, talk.text)
@@ -222,9 +262,15 @@ private struct TalkButton: View {
     }
 
     var body: some View {
-        let line = line
+        Timed(model: model, active: talk.running, read: {
+            talk.saidAt.map { AppModel.span(model.now.timeIntervalSince($0)) } ?? ""
+        }) { ago in label(ago) }
+    }
+
+    private func label(_ ago: String) -> some View {
+        let line = line(ago)
         let words = Text(line.label).fontWeight(.semibold) + Text(line.text.isEmpty ? "" : " " + line.text)
-        Button { model.reveal(talk) } label: {
+        return Button { model.reveal(talk) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 if subName == nil { Text(talk.displayName).font(.system(size: 14)).lineLimit(1) }
                 (words.underline(overLine) + Text(" ") + Text(Image(systemName: "arrow.up.forward")).font(.system(size: 9, weight: .semibold)))
@@ -282,7 +328,27 @@ struct SubRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .contextMenu {
+            if !locked && sub.suggestedBy == nil {
+                if !sub.done {
+                    let focus = FocusAction(model: model, item: item, sub: sub)
+                    Button(focus.title, action: focus.perform)
+                }
+                Button(sub.done ? L("放回，接着做") : L("完成")) { act { $0.setSub(item.id, sub.id, done: !sub.done) } }
+            }
+            if let talk = status.talk { Button(L("打开对话")) { model.reveal(talk) } }
             if !locked {
+                switch status {
+                case .done: EmptyView()
+                case .todo: Button(L("交给 Agent…"), action: hand)
+                case .suggested:
+                    Button(L("加入子任务")) { act { $0.acceptSub(item.id, sub.id) } }
+                    Button(L("忽略这条建议")) { act { $0.removeSub(item.id, sub.id) } }
+                case .queued, .opening, .running, .waiting, .seen:
+                    if sub.queuedDir != nil || sub.handedTo != nil, let id = model.pendingLaunch(sub) {
+                        Button(L("复制命令")) { Launcher.copy(id) }
+                    }
+                    Button(L("收回")) { withAnimation(.snappy) { model.release(item, sub) } }
+                }
                 Button(L("改名")) { renaming = true }
                 Button(L("删除"), role: .destructive) { act { $0.removeSub(item.id, sub.id) } }
             }
@@ -291,12 +357,15 @@ struct SubRow: View {
 
     /// 名字下面的小字：番茄钟、交给 Agent 后怎么样了。有对话的点一下就打开
     private func small(_ status: SubStatus) -> some View {
+        let live = model.state.mainSubID == sub.id && model.state.countingFrom != nil && model.state.insertion == nil
         let dials = e.dials(sub, now: model.now), line = line(status)
         return VStack(alignment: .leading, spacing: 4) {
             if !dials.isEmpty {
                 HStack(spacing: 6) {
-                    DialRow(dials: dials, limit: 12)
-                    Text(AppModel.span(e.toms(sub, now: model.now).reduce(0) { $0 + $1.seconds })).monospacedDigit().foregroundStyle(Look.dim)
+                    Timed(model: model, active: live, read: { live ? e.dials(sub, now: model.now) : dials }) { DialRow(dials: $0, limit: 12) }
+                    Timed(model: model, active: live, read: { AppModel.span(e.toms(sub, now: model.now).reduce(0) { $0 + $1.seconds }) }) {
+                        Text($0).monospacedDigit().foregroundStyle(Look.dim)
+                    }
                 }
             }
             if let talk = status.talk {
@@ -422,4 +491,54 @@ struct HandoffSheet: View {
         extra = AppModel.projectRoot(url.path)
         dir = extra!
     }
+}
+
+struct DateChoices: View {
+    @ObservedObject var model: AppModel
+    let item: Item
+    var stay: () -> Void
+
+    var body: some View {
+        Button(L("今天")) { due(0) }
+        Button(L("明天")) { due(1) }
+        Button(L("下周一")) { due((9 - Calendar.current.component(.weekday, from: Date())) % 7 == 0 ? 7 : (9 - Calendar.current.component(.weekday, from: Date())) % 7) }
+        if item.due != nil { Button(L("清掉日期")) { change { $0.setDue(item.id, nil) } } }
+    }
+
+    private func change(_ change: @escaping (Engine) -> Void) { stay(); withAnimation(.snappy) { model.act(change) } }
+    private func due(_ days: Int) {
+        change { $0.setDue(item.id, Engine.day(Calendar.current.date(byAdding: .day, value: days, to: Date())!)) }
+    }
+}
+
+struct ReminderChoices: View {
+    @ObservedObject var model: AppModel
+    let item: Item
+
+    var body: some View {
+        Button(L("1 小时后")) { model.act { $0.setRemind(item.id, Date().addingTimeInterval(3600)) } }
+        if Calendar.current.component(.hour, from: Date()) < 18 { Button(L("今天") + " 18:00") { remind(0, 18) } }
+        Button(L("明天") + " 10:00") { remind(1, 10) }
+        if item.remind != nil { Button(L("清掉提醒")) { model.act { $0.setRemind(item.id, nil) } } }
+    }
+
+    private func remind(_ days: Int, _ hour: Int) {
+        let day = Calendar.current.date(byAdding: .day, value: days, to: Date())!
+        model.act { $0.setRemind(item.id, Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: day)) }
+    }
+}
+
+struct RepeatChoices: View {
+    @ObservedObject var model: AppModel
+    let item: Item
+    var stay: () -> Void
+
+    var body: some View {
+        Picker("", selection: Binding(get: { item.repeats }, set: { r in change { $0.setRepeat(item.id, r) } })) {
+            Text(L("不重复")).tag(Repeat?.none)
+            ForEach(Repeat.allCases, id: \.self) { Text(Days.title($0)).tag(Repeat?.some($0)) }
+        }
+    }
+
+    private func change(_ change: @escaping (Engine) -> Void) { stay(); withAnimation(.snappy) { model.act(change) } }
 }

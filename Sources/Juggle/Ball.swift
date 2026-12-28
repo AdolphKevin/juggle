@@ -76,7 +76,7 @@ struct BallButton: View {
     static let slot: CGFloat = 36
 
     let ball: Ball
-    var left = 0.0
+    var model: AppModel?
     var glyph = Icon.focus
     let hint: String
     /// 鼠标在这一行上
@@ -93,7 +93,11 @@ struct BallButton: View {
                     Circle().fill(hovering ? tomato : tomato.opacity(0.22)).frame(width: 28, height: 28)
                     Image(systemName: glyph).font(.system(size: 12, weight: .medium)).foregroundStyle(hovering ? .white : tomato)
                 } else {
-                    BallView(ball: ball, left: left)
+                    if ball == .held, let model {
+                        Timed(model: model, read: { model.progress }) { BallView(ball: ball, left: $0) }
+                    } else {
+                        BallView(ball: ball)
+                    }
                 }
             }
             .frame(width: Self.slot, height: Self.slot).contentShape(Rectangle())

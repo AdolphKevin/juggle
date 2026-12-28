@@ -1,17 +1,24 @@
 import AppKit
+import Combine
 import JuggleCore
 import JuggleHooks
 import JuggleText
 
 /// 界面和规则之间的一层：转发动作、每秒走时、存盘。
 final class AppModel: ObservableObject {
-    @Published private(set) var state: State
-    @Published private(set) var now = Date()
+    private(set) var state: State
+    private(set) var now = Date()
+    let seconds = PassthroughSubject<Date, Never>()
+    private var pendingClaims: [UUID] = []
+    private var needsSave = false
+    private var todayReport: Report?
     @Published var hotKeyLabel = ""
 
     let engine: Engine
     /// 要告诉你的一句话，比如没能打开对话
     @Published var notice: String?
+    @Published var detailRequest: DetailRequest?
+    var showTasks: () -> Void = {}
     /// 任务面板现在看的是哪一栏
     @Published var section = TaskPanelView.Section.now
     /// 专注报表翻到了哪里
@@ -52,7 +59,7 @@ final class AppModel: ObservableObject {
         state = saved
         drainInbox()
         missed = engine.tick(now: Date())
-        sync(ticking: true)
+        sync(ticking: true, forceSave: true) // 新建或升级过的存盘也要写回
     }
 
     func startTicking() {
@@ -68,11 +75,14 @@ final class AppModel: ObservableObject {
 
     func tick(_ date: Date) {
         now = date
+        todayReport = nil
         drainInbox()
         if date >= nextTitleCheck { nextTitleCheck = date.addingTimeInterval(5); refreshTitles() }
         let event = engine.tick(now: date)
         let reminded = !engine.takeReminders(date).isEmpty
         if engine.state != state { sync(ticking: true) } // 过了零点，任务会按日期换地方
+        else if needsSave { save() }
+        seconds.send(date)
         if let event { onEvent(event) }
         if reminded { onRemind(event != nil) }
     }
@@ -97,8 +107,8 @@ final class AppModel: ObservableObject {
             if let p = k.transcript { engine.setTranscript(session: k.session, p) }
             if let t = k.title { engine.setTitle(session: k.session, t) }
         }
+        pendingClaims += taken
         sync()
-        taken.forEach(Waiting.unclaim) // 存好了才撤凭据，中间不会有人再领到
     }
 
     /// 标题往往在 Agent 第一次答完之后才生成，所以要隔几秒再去看一眼
@@ -199,10 +209,31 @@ final class AppModel: ObservableObject {
     }
 
     /// ticking：只是走时引起的，不是人动的
-    private func sync(ticking: Bool = false) {
+    private func sync(ticking: Bool = false, forceSave: Bool = false) {
         engine.stamp(since: state, at: Date(), ticking: ticking)
+        // 超时的存活时间只供恢复使用，不必刷新界面。手动操作还可能改变撤销按钮。
+        var previous = state
+        previous.aliveAt = engine.state.aliveAt
+        if !ticking || previous != engine.state { objectWillChange.send() }
+        todayReport = nil
+        guard forceSave || needsSave || !pendingClaims.isEmpty || engine.state != state else { return }
         state = engine.state
-        if let data = try? JSONEncoder().encode(state) { try? data.write(to: file, options: .atomic) }
+        save()
+    }
+
+    func saveOnExit() {
+        save(engine.stateForExit(at: Date()))
+    }
+
+    private func save(_ snapshot: State? = nil) {
+        do {
+            try JSONEncoder().encode(snapshot ?? state).write(to: file, options: .atomic)
+            needsSave = false
+            pendingClaims.forEach(Waiting.unclaim) // 存好了才撤凭据，中间不会有人再领到
+            pendingClaims.removeAll()
+        } catch {
+            needsSave = true // 下次走时重试
+        }
     }
 
     // MARK: 菜单栏文字
@@ -218,7 +249,13 @@ final class AppModel: ObservableObject {
     }
 
     /// 今天专注了多久：1 小时 20 分
-    var focusToday: String { Self.span(engine.focusToday(now)) }
+    var today: Report {
+        if let todayReport { return todayReport }
+        let report = engine.report(from: Calendar.current.startOfDay(for: now), days: 1, now: now)
+        todayReport = report
+        return report
+    }
+    var focusToday: String { Self.span(today.total) }
 
     /// 打开今天的专注报表
     func openReport() { report = ReportPage(); section = .report }

@@ -26,13 +26,14 @@ struct ReportView: View {
     @ObservedObject var model: AppModel
     /// 去看这个任务的详情
     var open: (UUID) -> Void
+    let now: Date
 
     @SwiftUI.State private var fixing: Stint?
 
     private var e: Engine { model.engine }
     private var cal: Calendar { .current }
     private var page: ReportPage { model.report }
-    private var today: Date { cal.startOfDay(for: model.now) }
+    private var today: Date { cal.startOfDay(for: now) }
     private var day: Date { min(page.day ?? today, today) }
 
     private func plus(_ d: Date, _ n: Int) -> Date { cal.date(byAdding: .day, value: n, to: d)! }
@@ -46,19 +47,19 @@ struct ReportView: View {
     }
 
     var body: some View {
-        let (from, days) = range, r = e.report(from: from, days: days, now: model.now)
+        let (from, days) = range, r = e.report(from: from, days: days, now: now)
         let since = e.recordsSince ?? today
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 head(from, days, since)
-                ReportStats(r: r, before: e.reportBefore(from: from, days: days, now: model.now), than: { than(from, days, $0) })
+                ReportStats(r: r, before: e.reportBefore(from: from, days: days, now: now), than: { than(from, days, $0) })
                 asks(r)
                 if r.total < 60 {
                     Text(L("这段时间没有专注")).font(.system(size: 12)).foregroundStyle(Look.dim).frame(maxWidth: .infinity).padding(.vertical, 56).card().probe("report.none")
                 } else {
                     switch page.span {
                     case .day: DayLanes(d: r.days[0], items: r.items, acts: acts(r))
-                    case .week: WeekCalendar(r: r, now: model.now, since: since, acts: acts(r), go: go)
+                    case .week: WeekCalendar(r: r, now: now, since: since, acts: acts(r), go: go)
                     case .month: MonthBars(r: r, today: today, since: since, go: go)
                     }
                     ReportWhere(r: r, today: today, colored: page.span == .week, all: $model.report.all, acts: acts(r))
@@ -139,7 +140,7 @@ struct ReportView: View {
 
     /// 上一个同一时刻的数，连着说它是什么时候的
     private func than(_ from: Date, _ days: Int, _ old: String) -> String {
-        let now = plus(from, days) > model.now
+        let now = plus(from, days) > self.now
         switch page.span {
         case .day: return now ? L("昨天这时 {1}", old) : L("前一天 {1}", old)
         case .week: return now ? L("上周这时 {1}", old) : L("前一周 {1}", old)

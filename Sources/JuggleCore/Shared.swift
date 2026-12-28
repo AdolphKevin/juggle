@@ -28,7 +28,6 @@ public struct SharedTask: Codable, Identifiable, Equatable {
     public var spot: Spot
     public var plan: Plan
     public var bell: Bell
-    public var unsorted: Bool
     public var subs: [SharedSub]
     public var nextTask: UUID?
     public var color: Int?
@@ -277,7 +276,6 @@ extension SharedTask {
         // 一边做完了，另一边只是挪了挪，算做完
         out.take(\.spot, t, base, later: (t.spot.place == .done) == (spot.place == .done) ? t.spot.at > spot.at : t.spot.place == .done)
         out.take(\.plan, t, base, later: later)
-        out.take(\.unsorted, t, base, later: later)
         out.take(\.nextTask, t, base, later: later)
         if bell.at == t.bell.at { out.bell.stage = max(bell.stage, t.bell.stage) } else { out.take(\.bell, t, base, later: later) }
         out.subs = Shared.subs(base?.subs ?? [], subs, t.subs, later: later)
@@ -379,7 +377,6 @@ public extension Engine {
         func item(_ t: SharedTask) -> Item {
             var it = mine[t.id] ?? Item(id: t.id, name: t.name, at: t.spot.at)
             if it.name != t.name { it.titleFrom = nil } // 在别处改过名，就不再跟着对话标题变
-            if !t.unsorted { it.standAlone() }
             it.name = t.name
             it.note = t.note
             it.seenAt = t.seenAt
@@ -387,7 +384,6 @@ public extension Engine {
             if t.spot.place != .done { it.placedAt = t.spot.at }
             (it.due, it.monthDay, it.repeats) = (t.plan.due, t.plan.monthDay, t.plan.repeats)
             (it.remind, it.reminded) = (t.bell.at, t.bell.stage)
-            it.unsorted = t.unsorted
             it.color = t.color
             it.subs = t.subs.map { s in
                 var sub = subs[s.id] ?? Sub(id: s.id, name: s.name)
@@ -440,7 +436,7 @@ public extension Engine {
 
 extension Talk {
     /// 别的设备上的对话，这里只有个影子：不知道在哪个目录，也不知道原来的编号
-    var isShadow: Bool { dir.isEmpty }
+    public var isShadow: Bool { dir.isEmpty }
     var key: UUID { isShadow ? UUID(uuidString: id) ?? UUID(of: id) : UUID(of: "talk:" + id) }
 }
 
@@ -448,7 +444,7 @@ extension SharedTask {
     init(_ it: Item, _ spot: Spot, next: UUID? = nil) {
         self.init(id: it.id, name: it.name, note: it.note, spot: spot,
                   plan: Plan(due: it.due, monthDay: it.monthDay, repeats: it.repeats), bell: Bell(at: it.remind, stage: it.reminded),
-                  unsorted: it.unsorted, subs: it.subs.map { SharedSub(id: $0.id, name: $0.name, done: $0.done, suggestedBy: $0.suggestedBy) },
+                  subs: it.subs.map { SharedSub(id: $0.id, name: $0.name, done: $0.done, suggestedBy: $0.suggestedBy) },
                   nextTask: next, color: it.color, seenAt: it.seenAt, editedAt: it.editedAt)
     }
 }

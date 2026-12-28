@@ -141,7 +141,22 @@ struct DialView: View {
     let dial: Dial
     var size: CGFloat = 13
 
+    private let day = Calendar.current.startOfDay(for: Date())
+    private let language = Lang.current
+
     var body: some View {
+        DialFace(dial: dial, size: size, day: day, language: language).equatable()
+    }
+}
+
+private struct DialFace: View, Equatable {
+    let dial: Dial
+    let size: CGFloat
+    let day: Date
+    let language: Lang
+
+    var body: some View {
+        let hint = self.hint
         Canvas { g, box in
             g.scaleBy(x: box.width / 24, y: box.height / 24)
             let c = CGPoint(x: 12, y: 13.5), r = 8.8
@@ -178,7 +193,7 @@ struct DialView: View {
     private var hint: String {
         let time = AppModel.span(dial.seconds)
         if dial.live { return L("正在进行，已专注 {1}", time) }
-        let at = Days.name(Engine.day(dial.start)) + " " + Days.clock(dial.start)
+        let at = Days.name(Engine.day(dial.start), now: day) + " " + Days.clock(dial.start)
         return dial.part >= 1 ? L("{1}，专注 {2}，完整一轮", at, time) : L("{1}，专注 {2}", at, time)
     }
 }
@@ -188,6 +203,14 @@ struct DialRow: View {
     let dials: [Dial]
     var size: CGFloat = 13
     var limit = 10
+
+    static func width(_ count: Int, limit: Int) -> CGFloat {
+        guard count > 0 else { return 0 }
+        let icons = CGFloat(min(count, limit) * 16 - 3)
+        guard count > limit else { return icons }
+        let label = "+\(count - limit)" as NSString
+        return icons + 3 + ceil(label.size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)]).width)
+    }
 
     var body: some View {
         HStack(spacing: 3) {
@@ -262,3 +285,25 @@ struct Probe: NSViewRepresentable {
     static func frame(_ name: String) -> CGRect? { live.first { $0.1 == name }.map { $0.0.convert($0.0.bounds, to: nil) } }
 }
 #endif
+
+/// 用同一个走时信号，只在屏幕上要显示的值变了时刷新这一小块。
+/// 普通数据变化或视图重新出现时直接读当前值，不沿用上次走时的结果。
+struct Timed<Value: Equatable, Content: View>: View {
+    let model: AppModel
+    var active = true
+    let read: () -> Value
+    @ViewBuilder var content: (Value) -> Content
+    @SwiftUI.State private var revision = false
+
+    var body: some View {
+        let _ = revision
+        let value = read()
+        if active {
+            content(value).onReceive(model.seconds) { _ in
+                if read() != value { revision.toggle() }
+            }
+        } else {
+            content(value)
+        }
+    }
+}

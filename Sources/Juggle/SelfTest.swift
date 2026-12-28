@@ -14,6 +14,14 @@ enum SelfTest {
 
     nonisolated static func start(_ d: AppDelegate) {
         setbuf(stdout, nil)
+        // 自检自己崩了就记一次失败退出，不弹系统的崩溃窗口，免得让人以为是正在用的那份
+        for s in [SIGTRAP, SIGILL, SIGABRT, SIGSEGV, SIGBUS] {
+            signal(s) { _ in
+                let why: StaticString = "\n  ✗ 失败： 自检中途崩了，后面的没有跑\n"
+                write(STDOUT_FILENO, why.utf8Start, why.utf8CodeUnitCount)
+                _exit(1)
+            }
+        }
         Lang.current = ProcessInfo.processInfo.environment["JG_LANG"].flatMap(Lang.init) ?? .hans // 不跟着这台电脑的语言走，下面按中文核对
         let began = Date()
         func clean() { for k in ["shortcut", "toneFocusEnd", "toneRestEnd", "toneFocusEndFile", "toneRestEndFile", Chime.volumeKey, Theme.key, "AppleLanguages"] { UserDefaults.standard.removeObject(forKey: k) } }
@@ -252,8 +260,8 @@ enum SelfTest {
         await knock("UserPromptSubmit", "s1", "/w/sop-board")
         d.toggleClock(); await pause(0.5)
         shot(d.clockPanel, "12-agents")
-        check("在新目录里说话，马上有了一个没归类的任务，专注换到它", m.engine.main?.name == "sop-board" && m.engine.main?.unsorted == true && m.state.items.count == 5 && bar().contains("  sop-board"), "\(names()) \(bar())")
-        check("小窗顶上就能归类", Probe.frame("pop.sort.sop-board") != nil)
+        check("在新目录里说话，马上有了一个独立任务，专注换到它", m.engine.main?.name == "sop-board" && m.engine.main?.dirs.isEmpty == true && m.engine.main?.titleFrom == "s1" && m.state.items.count == 5 && bar().contains("  sop-board"), "\(names()) \(bar())")
+        check("小窗顶上能完成任务，不再放文件夹", Probe.frame("pop.done.sop-board") != nil && Probe.frame("pop.sort.sop-board") == nil)
         let flow = m.state.items.first { $0.name == "flowboard" }!, until = m.state.end
         m.act { $0.tuck($0.state.mainID!, under: flow.id) }; await pause(0.5)
         check("归到 flowboard 下成了它的子任务，专注和计时都不断", m.engine.main?.id == flow.id && m.engine.mainSub?.name == "sop-board" && m.state.end == until && bar().contains("  sop-board") && Probe.frame("pop.sort.sop-board") == nil, bar())
@@ -443,25 +451,26 @@ enum SelfTest {
         check("先回到没在计时", m.state.phase == .between)
         let log = URL(fileURLWithPath: ProcessInfo.processInfo.environment["JUGGLE_HOME"]!).appendingPathComponent("t1.jsonl")
         try! Data(#"{"type":"user"}"#.utf8).write(to: log)
+        let originalTasks = Set(m.engine.open.map(\.id))
         await knock("UserPromptSubmit", "t1", "/w/postcard", log: log.path)
-        check("新目录里说一句话，就有了任务，马上开始专注，暂用目录名", m.state.phase == .running && bar().hasSuffix("  postcard") && m.engine.main?.unsorted == true, bar())
+        check("新目录里说一句话，就有了任务，马上开始专注，暂用目录名", m.state.phase == .running && bar().hasSuffix("  postcard") && m.engine.main?.dirs.isEmpty == true && m.engine.main?.titleFrom == "t1", bar())
         d.showClock(auto: true); await pause(0.4) // 不拿键盘，免得和另一段抢
-        shot(d.clockPanel, "14-stray-no-title")
+        shot(d.clockPanel, "14-independent-no-title")
         await tap("pop.tasks", d.clockPanel)
         guard let w = d.tasksWindow else { check("打开任务面板", false); return }
         await pause(0.4)
-        await tap("section.stray", w)
-        shot(w, "14-panel-stray")
+        await tap("section.now", w)
+        shot(w, "14-panel-independent")
         /// 中间一栏右边离窗口还有多远
         func gap() -> CGFloat { w.contentView!.bounds.width - (Probe.frame("middle")?.maxX ?? 0) }
-        check("归类前列在未归类里，右边有详情，两处都能归类", abs(gap() - 348) < 1 && Probe.frame("sort.postcard") != nil && Probe.frame("head.sort.postcard") != nil, "\(gap())")
+        check("进行中有详情，只有标题区有文件夹", abs(gap() - 348) < 1 && Probe.frame("play.postcard") != nil && Probe.frame("sort.postcard") == nil && Probe.frame("head.sort.postcard") != nil, "\(gap())")
         await tap("section.now", w)
-        check("进行中里也有它", Probe.frame("sort.postcard") != nil && Probe.frame("play.flowboard") != nil)
+        check("进行中里也有它", Probe.frame("play.postcard") != nil && Probe.frame("play.flowboard") != nil)
         shot(w, "14-panel-now")
         await tap("section.later", w)
         check("空的分类也铺满，说明为什么空", abs(gap()) < 1 && Probe.frame("empty") != nil && Probe.frame("newTask") != nil, "\(gap())")
-        m.act { $0.standAlone($0.state.mainID!) }; await tap("section.stray", w)
-        check("说了单独算，未归类里就没有了，中间铺满", abs(gap()) < 1 && Probe.frame("empty") != nil && m.engine.main?.name == "postcard", "\(gap())")
+        await tap("section.plan", w)
+        check("独立任务没有日期，不在已安排里，中间铺满", abs(gap()) < 1 && Probe.frame("empty") != nil && m.engine.main?.name == "postcard", "\(gap())")
         await tap("section.now", w)
         await knock("Stop", "t1", "/w/postcard", "好了", log: log.path)
         try! Data((#"{"type":"user"}"# + "\n" + #"{"type":"ai-title","aiTitle":"postcard 首页改成两栏的方案与风险评估","sessionId":"t1"}"# + "\n").utf8).write(to: log)
@@ -471,14 +480,14 @@ enum SelfTest {
         let first = m.engine.main!.id
         await knock("UserPromptSubmit", "t2", "/w/postcard")
         let again = m.engine.main!
-        check("同一个目录里再开一个对话，又是一个新任务，专注换过去", again.id != first && again.unsorted && again.name == "postcard" && bar().contains("  postcard") && Probe.frame("sort.postcard") != nil && m.engine.item(first) != nil, "\(m.state.items.map(\.name)) \(bar())")
+        check("同一个目录里再开一个对话，又是一个新任务，专注换过去", again.id != first && again.dirs.isEmpty && again.titleFrom == "t2" && again.name == "postcard" && bar().contains("  postcard") && Probe.frame("play.postcard") != nil && m.engine.item(first) != nil, "\(m.state.items.map(\.name)) \(bar())")
         shot(w, "15-panel-again")
         m.act { $0.play(first, at: Date()); $0.deleteTask(again.id) }; await pause(0.4)
 
         print("结束它")
         let id = m.engine.main!.id
         m.act { $0.removeItem(id) }; await pause(0.4)
-        check("没有别的冒出来", !m.engine.open.contains { $0.dirs.contains("/w/postcard") || $0.unsorted })
+        check("没有别的冒出来", Set(m.engine.open.map(\.id)) == originalTasks && !m.engine.open.contains { $0.dirs.contains("/w/postcard") })
         d.hideClock(); await pause(0.2); d.showClock(auto: true); await pause(0.4)
         shot(d.clockPanel, "16-today")
         await tap("section.done", w)
@@ -584,16 +593,19 @@ enum SelfTest {
         m.act { $0.setDue(flow, Engine.day(Date())) }; await pause(0.5); await tap("section.now", w)
         check("改回今天，又在进行中", Probe.frame("check.flowboard") != nil)
         await knock("UserPromptSubmit", "s1", "/w/scratch")
-        await tap("section.stray", w)
-        let listed = Probe.frame("sort.scratch") != nil && m.engine.main?.name == "scratch"
+        await tap("section.now", w)
+        let listed = Probe.frame("play.scratch") != nil && m.engine.main?.name == "scratch"
         m.act { $0.ignore($0.state.mainID!) }
         await knock("UserPromptSubmit", "s2", "/w/scratch")
-        check("忽略了这个目录，再去说话也不算任务", listed && !m.engine.open.contains { $0.name == "scratch" } && Probe.frame("sort.scratch") == nil)
+        check("忽略了这个目录，再去说话也不算任务", listed && !m.engine.open.contains { $0.name == "scratch" } && Probe.frame("play.scratch") == nil)
+        w.setContentSize(NSSize(width: 1080, height: 1040)); await pause(0.3) // 等它排好再点
+        await tap("section.settings", w)
         shot(w, "56-panel-ignored")
         await tap("unignore.scratch", w); await pause(0.6) // 等那一行淡出
         check("点“恢复”，忽略名单里就没有它了", m.state.ignoredDirs.isEmpty && Probe.frame("unignore.scratch") == nil)
         await knock("UserPromptSubmit", "s2", "/w/scratch")
-        check("恢复后再说一句，就有了任务，专注换过去", m.engine.main?.name == "scratch" && Probe.frame("sort.scratch") != nil)
+        await tap("section.now", w)
+        check("恢复后再说一句，就有了任务，专注换过去", m.engine.main?.name == "scratch" && Probe.frame("play.scratch") != nil)
         m.act { $0.deleteTask($0.state.mainID!) }
         w.close()
 
@@ -630,12 +642,12 @@ enum SelfTest {
         w.setContentSize(NSSize(width: 940, height: 668)); await pause(0.6); await hovered("glance.metrics", "52-small")
         await hovered("dock.later", "53-insert")
         m.act { $0.returnToMain(); $0.forgetRemoved() }
-        for x in ["wait", "plan", "later", "done", "stray", "settings"] { await tap("section." + x, w); shot(w, "54-" + x) }
+        for x in ["wait", "plan", "later", "done", "now", "settings"] { await tap("section." + x, w); shot(w, "54-" + x) }
         w.setContentSize(NSSize(width: 1120, height: 853)); w.appearance = NSAppearance(named: .aqua)
-        for x in ["wait", "plan", "stray"] { await tap("section." + x, w); shot(w, "54-" + x + "-light") }
+        for x in ["wait", "plan", "now"] { await tap("section." + x, w); shot(w, "54-" + x + "-light") }
         await tap("section.settings", w); w.appearance = NSAppearance(named: .aqua); await pause(0.3); shot(w, "54-settings-light")
-        w.appearance = NSAppearance(named: .darkAqua); await tap("section.stray", w)
-        if let n = Probe.names.first(where: { $0.hasPrefix("sort.") }) { await hovered(n, "55-stray-hover") }
+        w.appearance = NSAppearance(named: .darkAqua); await tap("section.now", w)
+        if let n = Probe.names.first(where: { $0.hasPrefix("head.sort.") }) { await hovered(n, "55-independent-hover") }
         w.appearance = nil; w.close(); await pause(0.2)
     }
 
@@ -853,9 +865,15 @@ enum SelfTest {
                 shot(win, "80-\(lang.rawValue)-\(name)")
             }
             w.setContentSize(NSSize(width: 1080, height: 748)); w.orderFrontRegardless(); await pause(0.3)
-            for x in ["now", "plan", "later", "done", "stray"] { await tap("section." + x, w); page(w, x) }
+            for x in ["now", "plan", "later", "done"] { await tap("section." + x, w); page(w, x) }
+            await tap("section.now", w)
+            w.setContentSize(NSSize(width: 1080, height: 1040)); await pause(0.3)
+            let focused = m.state.mainID! // 右边默认是当前专注的，换过去看它
+            m.act { e in e.play(e.state.items.first { $0.name == "scratch" }!.id) }; await pause(0.4)
+            page(w, "independent")
             for n in ["head.check.scratch", "head.glance.scratch", "head.sort.scratch", "head.play.scratch"] { for _ in 0..<4 { hover(n, w); await pause(0.03) } }
-            page(w, "stray-hover")
+            page(w, "independent-hover")
+            m.act { $0.play(focused) }
             w.setContentSize(NSSize(width: 1080, height: 1040)); await pause(0.3); await tap("section.settings", w); page(w, "settings")
             await tap("section.report", w)
             for x in ["day", "week", "month"] { await tap("report." + x, w); if x == "week" { await tap("report.back", w) }; page(w, "report-" + x) }

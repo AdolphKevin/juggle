@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.setActivationPolicy(.regular) // 是个应用：常驻程序坞；关了窗口，菜单栏照常计时
         Speech.changed = { [weak self] in
+            self?.fitPanel()
             self?.installMenu()
             self?.hotKey.recheck()
             self?.model.objectWillChange.send()
@@ -63,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             self?.model.hotKeyLabel = problem?.isAbout(now) == true ? L("{1}（被占用）", now.label) : now.label
         }.store(in: &bag)
 
+        model.showTasks = { [weak self] in self?.showPanel() }
         model.onEvent = { [weak self] in self?.handle($0) }
         model.onRemind = { [weak self] quiet in
             if !quiet { Chime.play(.restEnd) }
@@ -78,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             NSApp.activate(ignoringOtherApps: true)
             a.runModal()
         }.store(in: &bag)
+        model.seconds.sink { [weak self] _ in self?.refreshBar() }.store(in: &bag)
         model.objectWillChange.receive(on: RunLoop.main).sink { [weak self] in self?.refreshBar() }.store(in: &bag)
         refreshBar()
         model.startTicking()
@@ -285,7 +288,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if tasksWindow == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 748),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
-            w.contentViewController = NSHostingController(rootView: TaskPanelView(model: model, updater: updater, hotKey: hotKey))
+            let host = NSHostingController(rootView: TaskPanelView(model: model, updater: updater, hotKey: hotKey))
+            host.sizingOptions = []
+            w.contentViewController = host
             w.title = "Juggle"
             w.titlebarAppearsTransparent = true // 标题栏和下面同色，不留一条灰
             w.titleVisibility = .hidden
@@ -295,6 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             w.center()
             w.setFrameAutosaveName("tasks")
             tasksWindow = w
+            fitPanel()
         }
         #if SELFTEST
         if Self.staysBack { tasksWindow?.orderFrontRegardless(); return }
@@ -302,6 +308,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if activate { NSApp.activate(ignoringOtherApps: true) }
         tasksWindow?.makeKeyAndOrderFront(nil)
     }
+
+    /// 面板最小能缩到多大。不交给系统算：它每次更新都要把整个面板量一遍；设在窗口上的，又会被它清成 0
+    private func panelMinimum(_ w: NSWindow) -> NSSize {
+        let least = TaskPanelView.minimum
+        return NSSize(width: least.width, height: least.height + w.frame.height - w.contentLayoutRect.height) // 内容让开了标题栏
+    }
+
+    func windowWillResize(_ w: NSWindow, to size: NSSize) -> NSSize {
+        guard w === tasksWindow else { return size }
+        let least = panelMinimum(w)
+        return NSSize(width: max(size.width, least.width), height: max(size.height, least.height))
+    }
+
+    /// 有的语言字长，换过去要宽一点才放得下
+    private func fitPanel() {
+        guard let w = tasksWindow else { return }
+        let size = windowWillResize(w, to: w.frame.size)
+        if size != w.frame.size { w.setContentSize(size) } // 内容铺满整个窗口，两个尺寸一样
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { model.saveOnExit() }
 
     func windowWillClose(_ note: Notification) {
         guard note.object as? NSWindow === tasksWindow else { return }

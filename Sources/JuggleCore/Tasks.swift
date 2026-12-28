@@ -293,7 +293,7 @@ public extension Engine {
         edit(id) { it in
             it.due = day
             it.monthDay = day.flatMap { Int($0.suffix(2)) }
-            if day == nil { it.repeats = nil } else { it.standAlone() } // 给它定了日期，就是当成单独的任务
+            if day == nil { it.repeats = nil }
         }
         guard let it = task(id), it.due != nil else { return }
         if !isAhead(it, now) { bringIn(id, at: now); return }
@@ -314,7 +314,7 @@ public extension Engine {
         state.arrangedOn = today
     }
 
-    func setRemind(_ id: UUID, _ at: Date?) { edit(id) { $0.remind = at; $0.reminded = 0; if at != nil { $0.standAlone() } } }
+    func setRemind(_ id: UUID, _ at: Date?) { edit(id) { $0.remind = at; $0.reminded = 0 } }
 
     /// 重复要有起点，没定日期就从今天算
     func setRepeat(_ id: UUID, _ r: Repeat?, now: Date = Date()) {
@@ -384,16 +384,30 @@ public extension Talk {
 public extension Engine {
     /// 只列本机的对话。已经显示在子任务行里的，不再单列。
     func listedTalks(of item: Item) -> [Talk] {
+        if let hit = talkIndex.listed[item.id], hit.subs == item.subs { return hit.talks }
         let shown = Set(item.subs.compactMap { status(of: $0).talk?.id })
-        return talks(of: item.id).filter { !$0.isShadow && !shown.contains($0.id) }.sorted { $0.lastAt > $1.lastAt }
+        let list = talks(of: item.id).filter { !$0.isShadow && !shown.contains($0.id) }.sorted { $0.lastAt > $1.lastAt }
+        talkIndex.listed[item.id] = (item.subs, list)
+        return list
+    }
+
+    /// 能不能单独挪走这个对话。任务就是它建的，别的什么也没有时，挪走只剩个空任务，该把整个任务归过去
+    func canMove(_ t: Talk, from item: Item) -> Bool {
+        item.titleFrom != t.id || !item.subs.isEmpty || !item.dirs.isEmpty || talks(of: item.id).count > 1
     }
 
     func talk(of sub: Sub) -> Talk? {
-        state.talks.filter { state.sessionSub[$0.id] == sub.id }
-            .max { $0.lastAt < $1.lastAt }
+        talkIndex.latest[sub.id]
     }
 
     func status(of sub: Sub) -> SubStatus {
+        if let hit = talkIndex.subStatuses[sub.id], hit.sub == sub { return hit.status }
+        let status = subStatus(sub)
+        talkIndex.subStatuses[sub.id] = (sub, status)
+        return status
+    }
+
+    private func subStatus(_ sub: Sub) -> SubStatus {
         if sub.done { return .done }
         if let by = sub.suggestedBy { return .suggested(by: by) }
         if let a = sub.handedTo { return .opening(agent: a) }

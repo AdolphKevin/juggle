@@ -224,9 +224,9 @@ struct SettingsView: View {
 
 /// 版式和任务详情一样
 struct AgentSettings: View {
-    let talks: [Talk]
+    @ObservedObject var model: AppModel
 
-    // 要读文件、问系统，面板每秒都会重画，所以不能写成初始值，见 refresh
+    // 要读文件、问系统，所以不能写成初始值，见 refresh
     @SwiftUI.State private var agents: [Connection] = []
     @SwiftUI.State private var heard: [String: Date] = [:]
     @SwiftUI.State private var agentError: String?
@@ -275,12 +275,37 @@ struct AgentSettings: View {
                         note(L("列出的是系统登记的终端。用别的终端，就选“只复制命令”，粘贴过去执行。"))
                     }
                 }
+                if !model.state.ignoredDirs.isEmpty { Divider(); ignored }
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(16)
         }
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in refresh() } // 回到面板时，外面可能改过
         .task { while !Task.isCancelled { reload(); try? await Task.sleep(for: .seconds(2)) } } // 它接好的时候，你可能正看着这里
+    }
+
+    /// 忽略了哪些目录，随时能恢复。光看目录名常认不出来，带上最近聊的
+    private var ignored: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(L("忽略的目录，在这些地方说话不算任务")).font(.system(size: 12)).foregroundStyle(Look.dim)
+            ForEach(model.state.ignoredDirs, id: \.self) { dir in
+                let name = (dir as NSString).lastPathComponent
+                let last = model.state.talks.filter { $0.dir == dir && !$0.name.isEmpty }.max { $0.lastAt < $1.lastAt }
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(name).font(.system(size: 14)).lineLimit(1).truncationMode(.middle)
+                        Text(last.map { L("最近聊的：{1}", $0.name) } ?? (dir as NSString).abbreviatingWithTildeInPath)
+                            .font(.system(size: 12)).foregroundStyle(Look.dim).lineLimit(1).truncationMode(.middle)
+                    }
+                    .help(dir)
+                    Spacer(minLength: 8)
+                    Button(L("恢复")) { withAnimation(.snappy) { model.act { $0.unignore(dir: dir) } } }
+                        .buttonStyle(PanelButton()).help(L("以后在这里说话又算任务，从下一句开始")).probe("unignore." + name)
+                }
+                .padding(.horizontal, 12).frame(minHeight: 50)
+                .card()
+            }
+        }
     }
 
     private func refresh() {
@@ -291,7 +316,7 @@ struct AgentSettings: View {
 
     private func reload() {
         agents = Connection.all()
-        heard = agents.reduce(into: [:]) { out, c in out[c.id] = [c.last(.said), c.last(.stopped), talks.filter { $0.agent == c.id }.map(\.lastAt).max()].compactMap { $0 }.max() }
+        heard = agents.reduce(into: [:]) { out, c in out[c.id] = [c.last(.said), c.last(.stopped), model.state.talks.filter { $0.agent == c.id }.map(\.lastAt).max()].compactMap { $0 }.max() }
     }
 
     private func agent(_ c: Connection) -> some View {
@@ -304,8 +329,10 @@ struct AgentSettings: View {
             if !c.isOn {
                 note(L("已关掉"))
             } else if let at = heard[c.id] {
-                let ago = Date().timeIntervalSince(at)
-                note(ago < 60 ? L("刚刚收到过消息") : ago < 86400 ? L("{1}前收到过消息", AppModel.span(ago)) : L("{1} 天前收到过消息", Int(ago / 86400)))
+                Timed(model: model, read: {
+                    let ago = model.now.timeIntervalSince(at)
+                    return ago < 60 ? L("刚刚收到过消息") : ago < 86400 ? L("{1}前收到过消息", AppModel.span(ago)) : L("{1} 天前收到过消息", Int(ago / 86400))
+                }) { note($0) }
             } else {
                 note(L("还没收到过消息。新开一个它的对话，说句话试试"), alarm: true)
             }
