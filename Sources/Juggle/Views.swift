@@ -100,6 +100,8 @@ struct ClockPanelView: View {
                 if waiting { StateLine(model: model, item: main, showUnseen: false) }
             }
         }
+        .contentShape(Rectangle())
+        .contextMenu { TalkSubmenu(model: model, item: main) }
         NoteField(model: model, item: main, label: s.insertion == nil ? nil : L("{1} 做到哪了", main.name))
     }
 
@@ -298,7 +300,7 @@ struct TaskState {
 
     /// 它停下时的最后一句；有好几个对话时，说清是哪一个
     func words(_ t: Talk) -> String {
-        let which = model.engine.talks(of: item.id).count > 1 ? t.title.shortName : ""
+        let which = model.engine.talks(of: item.id).count > 1 ? t.name.shortName : ""
         if which.isEmpty || t.text.isEmpty { return which + t.text == "" ? L("打开对话") : which + t.text }
         return L("{1}：{2}", which, t.text)
     }
@@ -400,6 +402,7 @@ struct ItemRow: View {
         .onHover { hovering = $0 }
         .contextMenu {
             Button(L("改名"), action: beginRename)
+            TalkSubmenu(model: model, item: item)
             Button(L("完成")) { act { $0.removeItem(item.id) } }
             if !item.dirs.isEmpty, !item.unsorted {
                 Section(L("归到这个任务的目录：{1}", item.dirNames)) {
@@ -428,6 +431,37 @@ struct ItemRow: View {
 extension Item {
     /// 归到这个任务的目录，只写最后一级
     var dirNames: String { dirs.map { ($0 as NSString).lastPathComponent }.joined(separator: L("、")) }
+}
+
+private struct TalkSubmenu: View {
+    @ObservedObject var model: AppModel
+    let item: Item
+
+    var body: some View {
+        if !item.unsorted, let talk = model.engine.listedTalks(of: item).first {
+            Menu(L("把对话“{1}”归到", talk.displayName)) {
+                TalkChoices(model: model, item: item, talk: talk)
+            }
+        }
+    }
+}
+
+struct TalkChoices: View {
+    @ObservedObject var model: AppModel
+    let item: Item
+    let talk: Talk
+
+    var body: some View {
+        let others = model.state.items.filter { $0.id != item.id && !$0.unsorted }
+        Section(L("归到别的任务")) {
+            if others.isEmpty { Text(L("还没有别的任务可以归")) }
+            ForEach(others) { target in
+                Button(target.name) { model.act { $0.move(session: talk.id, to: target.id) } }
+            }
+        }
+        Divider()
+        Button(L("单独算一个任务")) { model.act { $0.standAlone(session: talk.id) } }
+    }
 }
 
 struct SortMenu: View {

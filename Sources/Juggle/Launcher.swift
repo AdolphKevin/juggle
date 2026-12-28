@@ -61,7 +61,7 @@ enum Launcher {
             if let at = inspect(rex, t.block) { show(rex, at.session, at.window, t.block); return .opened }
             // 那个终端已经关了，接着原来的对话另开一个
             if Connection.of(t.agent).resume != nil {
-                return try start(Launch(agent: t.agent, dir: t.dir, resume: t.id), id: UUID().uuidString.lowercased(), name: t.title.shortName)
+                return try start(Launch(agent: t.agent, dir: t.dir, resume: t.id), id: UUID().uuidString.lowercased(), name: t.name.shortName)
             }
         }
         // 不知道它开在哪，可能还开着；再开一个会两边同时写，所以只给命令

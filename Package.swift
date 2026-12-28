@@ -11,7 +11,7 @@ let package = Package(
     targets: [
         .target(name: "JuggleText"),
         .target(name: "JuggleCore", dependencies: ["JuggleText"]),
-        .target(name: "JuggleHooks", dependencies: ["JuggleText"]),
+        .target(name: "JuggleHooks", dependencies: ["JuggleText", "JuggleCore"]),
         // 合成声音全是算术，调试构建也要优化，否则点试听要等好几秒
         .target(name: "JuggleSound", dependencies: ["JuggleText"], swiftSettings: [.unsafeFlags(["-O"])]),
         .executableTarget(name: "juggle-cli", dependencies: ["JuggleCore", "JuggleHooks", "JuggleText"]),

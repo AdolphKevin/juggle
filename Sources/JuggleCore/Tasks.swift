@@ -8,6 +8,7 @@ public struct Focus: Codable, Identifiable, Equatable {
     /// 记在哪个任务、哪个子任务名下
     public var item: UUID?
     public var sub: UUID?
+    public var talk: UUID?
     public var start: Date
     public var seconds: TimeInterval
     /// 这一轮定的时长，以后改了设置也不影响以前的
@@ -90,6 +91,13 @@ public enum SubStatus: Equatable {
     case waiting(Talk)
     /// 它停着，你也看过了
     case seen(Talk)
+
+    public var talk: Talk? {
+        switch self {
+        case .running(let t), .waiting(let t), .seen(let t): return t
+        default: return nil
+        }
+    }
 }
 
 // MARK: - 任务与子任务
@@ -133,20 +141,20 @@ public extension Engine {
     }
 
     private func leave(_ sub: UUID, _ now: Date) {
-        if state.mainSubID == sub { split(now); state.mainSubID = nil }
+        if state.mainSubID == sub { split(now); state.mainSubID = nil; state.mainTalk = nil }
         if state.nextSubID == sub { state.nextSubID = nil }
     }
 
     func acceptSub(_ item: UUID, _ sub: UUID) { editSub(item, sub) { $0.suggestedBy = nil } }
 
     /// 稍后做的，挪进进行中；已经在进行中就不动
-    func bringIn(_ id: UUID, at now: Date = Date()) {
+    func bringIn(_ id: UUID, at now: Date = Date(), claimDirs: Bool = true) {
         guard let i = state.later.firstIndex(where: { $0.id == id }) else { return }
         var it = state.later.remove(at: i)
         it.seenAt = look(now)
         it.placedAt = now
         state.items.append(it)
-        claimByName()
+        if claimDirs { claimByName() }
     }
 
     func putOff(_ id: UUID, at now: Date = Date()) { putOff(id, now, placedAt: now) }
@@ -169,7 +177,7 @@ public extension Engine {
         if state.mainID == id { split(now) }
         guard let i = state.items.firstIndex(where: { $0.id == id }) else { return nil }
         let it = state.items.remove(at: i)
-        if state.mainID == id { state.mainID = nil; state.mainSubID = nil }
+        if state.mainID == id { state.mainID = nil; state.mainSubID = nil; state.mainTalk = nil }
         if state.nextID == id {
             state.nextID = nil
             state.nextSubID = nil
@@ -223,7 +231,7 @@ public extension Engine {
     internal func running(_ now: Date) -> Focus? {
         guard let from = state.countingFrom, let round = state.round else { return nil }
         return Focus(id: state.segment ?? round, round: round, item: state.insertionID ?? state.mainID,
-                     sub: state.insertion == nil ? state.mainSubID : nil, start: from,
+                     sub: state.insertion == nil ? state.mainSubID : nil, talk: state.insertion == nil ? state.mainTalk : nil, start: from,
                      seconds: max(0, now.timeIntervalSince(from)), length: state.roundLength)
     }
 
@@ -374,6 +382,12 @@ public extension Talk {
 }
 
 public extension Engine {
+    /// 只列本机的对话。已经显示在子任务行里的，不再单列。
+    func listedTalks(of item: Item) -> [Talk] {
+        let shown = Set(item.subs.compactMap { status(of: $0).talk?.id })
+        return talks(of: item.id).filter { !$0.isShadow && !shown.contains($0.id) }.sorted { $0.lastAt > $1.lastAt }
+    }
+
     func talk(of sub: Sub) -> Talk? {
         state.talks.filter { state.sessionSub[$0.id] == sub.id }
             .max { $0.lastAt < $1.lastAt }

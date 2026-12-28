@@ -13,6 +13,7 @@ struct TaskDetail: View {
 
     @SwiftUI.State private var renaming = false
     @SwiftUI.State private var draft = ""
+    @SwiftUI.State private var expandedTalks = false
     @SwiftUI.State private var handing: Sub?
     @SwiftUI.State private var hint: String?
 
@@ -38,10 +39,42 @@ struct TaskDetail: View {
                 focus
                 Divider()
                 subs
+                if !done { talks }
             }
             .padding(16)
         }
         .sheet(item: $handing) { HandoffSheet(model: model, item: item, sub: $0) }
+    }
+
+    @ViewBuilder private var talks: some View {
+        let list = e.listedTalks(of: item)
+        if !list.isEmpty {
+            Divider()
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L("对话")).fontWeight(.semibold)
+                if !item.unsorted && !item.dirs.isEmpty {
+                    Text(L("在 {1} 里新开的对话会自动算进来", item.dirNames))
+                        .font(.system(size: 12)).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(list.prefix(expandedTalks ? list.count : 5)) { talk in
+                    HStack(alignment: .top, spacing: 6) {
+                        TalkButton(model: model, talk: talk)
+                        Spacer(minLength: 0)
+                        if !item.unsorted {
+                            IconMenu(icon: Icon.move, hint: L("归类：只动这个对话")) {
+                                TalkChoices(model: model, item: item, talk: talk)
+                            }
+                            .probe("talk.move." + talk.displayName).padding(.trailing, -6).padding(.top, -5)
+                        }
+                    }
+                    .padding(.vertical, 10)
+                    Divider()
+                }
+                if !expandedTalks && list.count > 5 {
+                    Button(L("还有 {1} 个", list.count - 5)) { expandedTalks = true }.buttonStyle(.link)
+                }
+            }
+        }
     }
 
     // MARK: 日期、提醒、重复
@@ -166,6 +199,45 @@ struct TaskDetail: View {
     }
 }
 
+extension Talk {
+    var displayName: String { name.isEmpty ? L("没有标题的对话") : name }
+}
+
+/// 子任务和单列的对话用同一行状态文字，点一下回到对话。
+private struct TalkButton: View {
+    @ObservedObject var model: AppModel
+    let talk: Talk
+    var subName: String?
+
+    @SwiftUI.State private var overLine = false
+
+    private var line: (label: String, text: String, color: Color) {
+        let who = Launcher.title(talk.agent)
+        if talk.running {
+            let ago = talk.saidAt.map { AppModel.span(model.now.timeIntervalSince($0)) } ?? ""
+            return (L("AI 处理中"), who + " " + ago, Look.run)
+        }
+        let said = talk.text.isEmpty ? who : L("{1}：{2}", who, talk.text)
+        return talk.isWaiting ? (L("等你处理"), said, Look.wait) : (L("看过了〔状态〕"), said, Look.dim)
+    }
+
+    var body: some View {
+        let line = line
+        let words = Text(line.label).fontWeight(.semibold) + Text(line.text.isEmpty ? "" : " " + line.text)
+        Button { model.reveal(talk) } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                if subName == nil { Text(talk.displayName).font(.system(size: 14)).lineLimit(1) }
+                (words.underline(overLine) + Text(" ") + Text(Image(systemName: "arrow.up.forward")).font(.system(size: 9, weight: .semibold)))
+                    .font(.system(size: 12)).foregroundStyle(line.color)
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { overLine = $0 }
+        .help(L("点一下打开对话")).probe(subName.map { "subopen." + $0 } ?? "talk.open." + talk.displayName)
+    }
+}
+
 struct SubRow: View {
     @ObservedObject var model: AppModel
     let item: Item
@@ -174,7 +246,6 @@ struct SubRow: View {
     var hand: () -> Void
 
     @SwiftUI.State private var renaming = false
-    @SwiftUI.State private var overLine = false
     @SwiftUI.State private var hovering = false
     @SwiftUI.State private var hint: String?
 
@@ -228,36 +299,24 @@ struct SubRow: View {
                     Text(AppModel.span(e.toms(sub, now: model.now).reduce(0) { $0 + $1.seconds })).monospacedDigit().foregroundStyle(Look.dim)
                 }
             }
-            if let line {
-                let words = Text(line.label).fontWeight(.semibold) + Text(line.text.isEmpty ? "" : " " + line.text)
-                if let talk = line.talk {
-                    Button { model.reveal(talk) } label: {
-                        (words.underline(overLine) + Text(" ") + Text(Image(systemName: "arrow.up.forward")).font(.system(size: 9, weight: .semibold)))
-                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).foregroundStyle(line.color).onHover { overLine = $0 }
-                    .help(L("点一下打开对话")).probe("subopen." + sub.name)
-                } else {
-                    words.foregroundStyle(line.color).fixedSize(horizontal: false, vertical: true)
-                }
+            if let talk = status.talk {
+                TalkButton(model: model, talk: talk, subName: sub.name)
+            } else if let line {
+                (Text(line.label).fontWeight(.semibold) + Text(" " + line.text))
+                    .foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true)
+            } else if dials.isEmpty && !locked {
+                Text(sub.done ? L("已完成〔单个任务〕") : L("还没开始")).foregroundStyle(Look.dim)
             }
-            if dials.isEmpty && line == nil && !locked { Text(sub.done ? L("已完成〔单个任务〕") : L("还没开始")).foregroundStyle(Look.dim) }
         }
         .font(.system(size: 12))
     }
 
-    private func line(_ status: SubStatus) -> (label: String, text: String, color: Color, talk: Talk?)? {
-        func who(_ t: Talk) -> String { Launcher.title(t.agent) }
-        func said(_ t: Talk) -> String { t.text.isEmpty ? who(t) : L("{1}：{2}", who(t), t.text) }
-        func ago(_ d: Date?) -> String { d.map { AppModel.span(model.now.timeIntervalSince($0)) } ?? "" }
+    private func line(_ status: SubStatus) -> (label: String, text: String)? {
         switch status {
-        case .todo, .done: return nil
-        case .suggested(let by): return (L("Agent 建议"), L("{1}，加入后才算子任务", Launcher.title(by)), Look.dim, nil)
-        case .queued(let dir): return (L("等 Agent 来取"), L("目录 {1}", (dir as NSString).lastPathComponent), Look.dim, nil)
-        case .opening(let agent): return (L("正在打开"), L("{1}，它开始后会变成 AI 处理中", Launcher.title(agent)), Look.dim, nil)
-        case .running(let t): return (L("AI 处理中"), who(t) + " " + ago(t.saidAt), Look.run, t)
-        case .waiting(let t): return (L("等你处理"), said(t), Look.wait, t)
-        case .seen(let t): return (L("看过了〔状态〕"), said(t), Look.dim, t)
+        case .suggested(let by): return (L("Agent 建议"), L("{1}，加入后才算子任务", Launcher.title(by)))
+        case .queued(let dir): return (L("等 Agent 来取"), L("目录 {1}", (dir as NSString).lastPathComponent))
+        case .opening(let agent): return (L("正在打开"), L("{1}，它开始后会变成 AI 处理中", Launcher.title(agent)))
+        default: return nil
         }
     }
 

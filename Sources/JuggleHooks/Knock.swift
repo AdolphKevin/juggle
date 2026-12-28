@@ -1,7 +1,8 @@
 import Foundation
+import JuggleCore
 import JuggleText
 
-/// Agent 接入时投进收件箱的一条。不含你说的话，只含它停下时最后一句和对话标题。
+/// Agent 接入时投进收件箱的一条。你说的话只取可用作名字的开头。
 public struct Knock: Codable, Equatable {
     public enum Kind: String, Codable { case said, stopped, resumed, took, suggested }
     public var kind: Kind
@@ -11,6 +12,7 @@ public struct Knock: Codable, Equatable {
     public var text: String
     public var at: Date
     public var title: String?
+    public var opening: String?
     /// 对话记录文件，用来读标题
     public var transcript: String?
     /// 由 Juggle 打开的对话带着的暗号
@@ -46,11 +48,29 @@ public struct Knock: Codable, Equatable {
               let dir = projectDir ?? d["cwd"] as? String, !dir.isEmpty else { return nil }
         // 有些工具把子任务也报在同一个事件里
         if let depth = d["delegation_depth"] as? Int, depth > 0 { return nil }
-        if kind == .said, let prompt = (d["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           Self.machineMade.contains(where: prompt.hasPrefix) { kind = .resumed }
+        let prompt = (d["prompt"] as? String)?.trimmed ?? ""
+        if kind == .said, Self.machineMade.contains(where: prompt.hasPrefix) { kind = .resumed }
         let reply = d["last_assistant_message"] as? String ?? d["prompt_response"] as? String ?? ""
         self.init(kind: kind, session: session, agent: agent, dir: dir,
                   text: kind == .stopped ? Self.lastLine(reply) : "", at: now, transcript: d["transcript_path"] as? String)
+        if kind == .said { opening = Self.openingName(prompt) }
+    }
+
+    /// 投进收件箱之前就缩短。第一行是命令、标签、链接或路径时，等下次开口。
+    private static func openingName(_ prompt: String) -> String? {
+        let first = String(prompt.prefix { !$0.isNewline })
+        let line = first.replacingOccurrences(of: #"^(?:[#>*`_~+-]|\d+[.)]\s+|\[[ xX]\]\s+|\s)+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"[*`_~]+$"#, with: "", options: .regularExpression).trimmed
+        guard !line.isEmpty, !line.hasPrefix("/"), !line.hasPrefix("<") else { return nil }
+        let link = #"^(?:\w+://\S+|www\.\S+|!?\[.*\]\(\S+\))$"#
+        // 中文句子里常带斜杠和文件名，像“优化登录/注册流程”，不能见到就当成路径
+        let path = #"^(?:(?:\.\.?|[A-Za-z]:)[/\\]\S*|\S+[/\\]\S*\.[A-Za-z0-9]{1,8})$"#
+        guard line.range(of: link, options: [.regularExpression, .caseInsensitive]) == nil,
+              line.range(of: path, options: .regularExpression) == nil else { return nil }
+        let hasHan = line.unicodeScalars.contains { $0.properties.isIdeographic }
+        guard line.wordCount >= (hasHan ? 3 : 2) else { return nil }
+        let name = line.shortName
+        return name.isEmpty ? nil : name
     }
 
     /// 停下时往往把要你做的事放在最后一句

@@ -85,7 +85,7 @@ final class AppModel: ObservableObject {
         for k in knocks where Date().timeIntervalSince(k.at) < 86400 {
             let dir = Self.projectRoot(k.dir)
             switch k.kind {
-            case .said: engine.agentSaid(session: k.session, agent: k.agent, dir: dir, at: k.at, live: Date().timeIntervalSince(k.at) < 90, hand: k.hand)
+            case .said: engine.agentSaid(session: k.session, agent: k.agent, dir: dir, at: k.at, live: Date().timeIntervalSince(k.at) < 90, hand: k.hand, opening: k.opening)
             case .stopped: engine.agentStopped(session: k.session, agent: k.agent, dir: dir, text: k.text, at: k.at, hand: k.hand)
             case .resumed: engine.agentResumed(session: k.session, agent: k.agent, dir: dir, at: k.at)
             case .took:

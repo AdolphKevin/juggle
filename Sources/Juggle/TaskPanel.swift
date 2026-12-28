@@ -188,11 +188,11 @@ struct TaskPanelView: View {
             Text(L("忽略的目录，在这些地方说话不算任务")).font(.system(size: 12)).foregroundStyle(Look.dim)
             ForEach(s.ignoredDirs, id: \.self) { dir in
                 let name = (dir as NSString).lastPathComponent
-                let last = s.talks.filter { $0.dir == dir && !$0.title.isEmpty }.max { $0.lastAt < $1.lastAt }
+                let last = s.talks.filter { $0.dir == dir && !$0.name.isEmpty }.max { $0.lastAt < $1.lastAt }
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(name).font(.system(size: 14)).lineLimit(1).truncationMode(.middle)
-                        Text(last.map { L("最近聊的：{1}", $0.title) } ?? (dir as NSString).abbreviatingWithTildeInPath)
+                        Text(last.map { L("最近聊的：{1}", $0.name) } ?? (dir as NSString).abbreviatingWithTildeInPath)
                             .font(.system(size: 12)).foregroundStyle(Look.dim).lineLimit(1).truncationMode(.middle)
                     }
                     .help(dir)

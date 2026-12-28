@@ -102,8 +102,18 @@ public extension Engine {
             .sorted { ($0.start, $0.id.uuidString) < ($1.start, $1.id.uuidString) }
         let items = named(Set(all.compactMap(\.item)))
 
+        // 只换对话分出的几段，即使跨过零点也一起算在开始那天。保留每段编号，改短时都能找到。
+        var byDay: [Date: [Focus]] = [:]
+        var day = first
+        for (i, f) in all.enumerated() {
+            let previous = i > 0 ? all[i - 1] : nil
+            let continues = previous.map { $0.round == f.round && $0.item == f.item && $0.sub == f.sub &&
+                $0.talk != f.talk && abs(f.start.timeIntervalSince($0.end)) < 1 } ?? false
+            if !continues { day = cal.startOfDay(for: f.start) }
+            byDay[day, default: []].append(f)
+        }
         var out = zip(dawns, dawns.dropFirst()).map { day, next in
-            dayReport(day, next, all.filter { $0.start >= day && $0.start < next }, live: live?.id, items: items, until: until)
+            dayReport(day, next, byDay[day] ?? [], live: live?.id, items: items, until: until)
         }
         // 几轮按开始那天算。任务删掉了，那一轮也确实专注完了，和时长一样照算
         for t in Self.toms(all) {

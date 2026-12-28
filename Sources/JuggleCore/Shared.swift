@@ -2,7 +2,7 @@ import Foundation
 
 // 多台设备共用一份数据：哪些共用、两边都改了听谁的，都写在这里。怎么送到 iCloud 不归这里管。
 
-/// 各台设备共用的部分。目录、对话编号、对话标题、Agent 的最后一句都不在里面，它们只留在这台电脑上
+/// 各台设备共用任务名，包括从标题或第一句话取的名字。目录、原始对话编号和 Agent 的最后一句只留在本机。
 public struct Shared: Codable, Equatable {
     public var tasks: [SharedTask] = []
     public var focuses: [Focus] = []
@@ -72,6 +72,7 @@ public struct SharedNow: Codable, Equatable {
     public var restEnd: Date?
     public var mainID: UUID?
     public var mainSubID: UUID?
+    public var mainTalk: UUID?
     public var nextID: UUID?
     public var nextSubID: UUID?
     public var nextIsAuto = false
@@ -129,7 +130,7 @@ public extension Shared {
             let taken = win.focuses.filter { !had.contains($0.id) }.map(\.start) + [win.now.at] + [win.now.countingFrom].compactMap { $0 }
             if let until = taken.filter({ $0 >= from }).min(), until > from {
                 all[id] = Focus(id: id, round: n.round ?? id, item: n.insertionID ?? n.mainID, sub: n.insertion == nil ? n.mainSubID : nil,
-                                start: from, seconds: until.timeIntervalSince(from), length: n.roundLength)
+                                talk: n.insertion == nil ? n.mainTalk : nil, start: from, seconds: until.timeIntervalSince(from), length: n.roundLength)
             }
         }
         out.focuses = Array(all.values)
@@ -199,7 +200,8 @@ public extension Shared {
         /// 正在走的这一段，到某一刻为止记给 item，之后另算一段
         func cut(_ at: Date, _ item: UUID?, _ sub: UUID?) {
             guard let from = now.countingFrom, let id = now.segment, at > from else { return }
-            focuses.append(Focus(id: id, round: now.round ?? id, item: item, sub: sub, start: from, seconds: at.timeIntervalSince(from), length: now.roundLength))
+            focuses.append(Focus(id: id, round: now.round ?? id, item: item, sub: sub, talk: now.insertion == nil ? now.mainTalk : nil,
+                                 start: from, seconds: at.timeIntervalSince(from), length: now.roundLength))
             now.countingFrom = at
             now.segment = id.derived("rest")
         }
@@ -220,7 +222,7 @@ public extension Shared {
             (now.mainID, now.mainSubID) = (t.id, main.sub)
         } else if now.mainID != nil {
             if now.insertion == nil, let t = main.item { cut(t.spot.at, t.id, main.sub) }
-            (now.mainID, now.mainSubID) = (nil, nil)
+            (now.mainID, now.mainSubID, now.mainTalk) = (nil, nil, nil)
         }
         let next = find(now.nextID, now.nextSubID)
         if let t = next.item, t.spot.place == .now { (now.nextID, now.nextSubID) = (t.id, next.sub) } else {
@@ -456,7 +458,7 @@ extension SharedNow {
         at = s.nowAt; phase = s.phase; startedBy = s.startedBy
         round = s.round; roundLength = s.roundLength; lap = s.lap
         start = s.start; end = s.end; nextChime = s.nextChime; restStart = s.restStart; restEnd = s.restEnd
-        mainID = s.mainID; mainSubID = s.mainSubID; nextID = s.nextID; nextSubID = s.nextSubID; nextIsAuto = s.nextIsAuto
+        mainID = s.mainID; mainSubID = s.mainSubID; mainTalk = s.mainTalk; nextID = s.nextID; nextSubID = s.nextSubID; nextIsAuto = s.nextIsAuto
         insertion = s.insertion; insertionID = s.insertionID; tailID = s.tailID; mainsThisClock = s.mainsThisClock
         countingFrom = s.countingFrom; segment = s.segment
     }
@@ -465,7 +467,7 @@ extension SharedNow {
         s.nowAt = at; s.phase = phase; s.startedBy = startedBy
         s.round = round; s.roundLength = roundLength; s.lap = lap
         s.start = start; s.end = end; s.nextChime = nextChime; s.restStart = restStart; s.restEnd = restEnd
-        s.mainID = mainID; s.mainSubID = mainSubID; s.nextID = nextID; s.nextSubID = nextSubID; s.nextIsAuto = nextIsAuto
+        s.mainID = mainID; s.mainSubID = mainSubID; s.mainTalk = mainTalk; s.nextID = nextID; s.nextSubID = nextSubID; s.nextIsAuto = nextIsAuto
         s.insertion = insertion; s.insertionID = insertionID; s.tailID = tailID; s.mainsThisClock = mainsThisClock
         s.countingFrom = countingFrom; s.segment = segment
     }

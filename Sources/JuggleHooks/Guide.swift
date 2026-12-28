@@ -61,7 +61,7 @@ public enum Guide {
         - 同一个对话每次都用同一个编号，不同的对话用不同的编号。
         - 只报用户亲自说话的对话。子 Agent、后台任务、定时任务、一次性的脚本调用都不报。
         - 工具自己塞进来的消息不算用户说话，不要报 said。你因此又跑起来的，可以报 resumed，参数和 said 一样。
-        - 自己传值时，不要带上用户说的话。hook 给的 JSON 里有也没关系，Juggle 不会保存。
+        - 自己传值时，不要带上用户说的话。hook 给的 JSON 里如果有 prompt，接入命令会先缩到 10 个字以内再放进收件箱。没有标题时用第一句的缩写当名字，短句可能原样记下，有标题就删掉。
 
         ## 3. 登记你自己
 
@@ -178,7 +178,7 @@ public enum Guide {
         - Always use the same ID for the same conversation, and different IDs for different conversations.
         - Report only conversations the user personally speaks in. Do not report subagents, background tasks, scheduled tasks or one-off scripted runs.
         - Messages injected by a tool are not the user speaking, so do not report said for them. If one sets you running again, you may report resumed, with the same arguments as said.
-        - When passing values yourself, do not include what the user said. It is fine if the hook's JSON contains it; Juggle does not store it.
+        - When passing values yourself, do not include what the user said. If the hook JSON includes prompt, the command shortens it to at most 10 words (each Chinese character counts as one) before writing to the inbox. Juggle uses the first suitable opening as the name until a title arrives, then discards it. A short message may be kept verbatim.
 
         ## 3. Register yourself
 

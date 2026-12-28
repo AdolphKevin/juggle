@@ -68,8 +68,8 @@ IN='{"hook_event_name":"AfterAgent","session_id":"g","cwd":"/w/a","prompt_respon
 IN='乱七八糟' detached $T/bin/claude -- $Z hook claude; ok "读不懂的内容，不出声也不报错" "$(got)" ""
 detached $Z said --dir /w/x --session q --agent my-tool; ok "任何工具都能直接接入" "$(got)" "said/my-tool/q//w/x/"
 detached $Z said --dir /w/x --session q --agent my-tool --title 查账单 >/dev/null; ok "可以顺带报上对话标题" "$(grep -o '"title":"[^"]*"' $JUGGLE_HOME/inbox/*.json)" '"title":"查账单"'; got >/dev/null
-IN='{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/w/kb","prompt":"一句私密的话","transcript_path":"/t/s1.jsonl"}' detached $T/bin/claude -- $Z hook claude
-ok "带上对话记录的位置，但不带你说的话" "$(cat $JUGGLE_HOME/inbox/*.json | python3 -c 'import json,sys; s=sys.stdin.read(); print(json.loads(s)["transcript"], "私密" in s)')" "/t/s1.jsonl False"; got >/dev/null
+IN='{"hook_event_name":"UserPromptSubmit","session_id":"s1","cwd":"/w/kb","prompt":"请帮我整理春游计划表，私密暗号是蓝风筝","transcript_path":"/t/s1.jsonl"}' detached $T/bin/claude -- $Z hook claude
+ok "带上对话记录的位置和开头十个字，后半句不进收件箱" "$(cat $JUGGLE_HOME/inbox/*.json | python3 -c 'import json,sys; s=sys.stdin.read(); d=json.loads(s); print(d["transcript"], d["opening"], any(x in s for x in ("私密", "暗号", "蓝风筝")))')" "/t/s1.jsonl 请帮我整理春游计划表 False"; got >/dev/null
 OUT=$(IN=$SAID detached $T/bin/claude -- $Z hook claude); got >/dev/null; ok "hook 不往 Agent 里输出任何字" "$OUT" ""
 
 echo "从对话里取任务"
