@@ -19,6 +19,8 @@ struct TaskDetail: View {
     @SwiftUI.State private var expandedTalks = false
     @SwiftUI.State private var handing: Sub?
     @SwiftUI.State private var hint: String?
+    /// 正在给哪一样挑日子
+    @SwiftUI.State private var picking: When?
 
     private var e: Engine { model.engine }
 
@@ -37,10 +39,10 @@ struct TaskDetail: View {
                         TaskActions(model: model, item: item, done: done, say: $hint, tag: "head.").padding(.top, -3).padding(.trailing, -6)
                     }
                     .contentShape(Rectangle())
-                    .contextMenu { TaskMenu(model: model, item: item, rename: { renaming = true }, stay: stay) }
+                    .contextMenu { TaskMenu(model: model, item: item, rename: { renaming = true }, when: { picking = $0 }, stay: stay) }
                     if !done { NoteField(model: model, item: item, label: L("做到哪了")) }
                     else if !item.note.isEmpty { Text(L("做到：{1}", item.note)).foregroundStyle(Look.dim) }
-                    if !done { Divider(); plan }
+                    if !done { Divider(); plan.id("plan") }
                     Divider()
                     focus
                     Divider()
@@ -58,6 +60,9 @@ struct TaskDetail: View {
                 case .add:
                     scroll.scrollTo("newSub", anchor: .bottom)
                     DispatchQueue.main.async { adding = true }
+                case .when(let kind):
+                    scroll.scrollTo("plan")
+                    DispatchQueue.main.async { picking = kind } // 等面板先出来，才有地方弹
                 case .delete: deleting = true
                 case .ignore: ignoring = e.ignorableDir(item.id)
                 }
@@ -123,39 +128,16 @@ struct TaskDetail: View {
     private var plan: some View {
         VStack(spacing: 4) {
             planRow("calendar", L("日期")) {
-                if let due = item.due, let date = Engine.dayDate(due) {
-                    DatePicker("", selection: Binding(get: { date }, set: { d in change { $0.setDue(item.id, Engine.day(d)) } }), displayedComponents: .date)
-                        .labelsHidden().tint(item.deadline == nil && Days.presses(item, now: model.now) ? Look.red : nil)
-                    clear(L("清掉日期")) { $0.setDue(item.id, nil) }
-                } else {
-                    Menu(L("无")) {
-                        DateChoices(model: model, item: item, stay: stay)
-                    }
-                    .menuStyle(.borderlessButton).fixedSize()
-                }
+                whenButton(.date, item.due.flatMap(Engine.dayDate).map(Days.full), late: item.deadline == nil && Days.presses(item, now: model.now))
+                if item.due != nil { clear(L("清掉日期")) { $0.setDue(item.id, nil) } }
             }
             planRow("flag", L("截止日期")) {
-                if let last = item.deadline.flatMap(Engine.dayDate), let from = item.due.flatMap(Engine.dayDate) {
-                    DatePicker("", selection: Binding(get: { last }, set: { d in change { $0.setDeadline(item.id, Engine.day(d)) } }), in: from..., displayedComponents: .date)
-                        .labelsHidden().tint(Days.presses(item, now: model.now) ? Look.red : nil).probe("deadline.date")
-                    clear(L("清掉截止日期")) { $0.setDeadline(item.id, nil) }
-                } else {
-                    Menu(L("无")) {
-                        DeadlineChoices(model: model, item: item, stay: stay)
-                    }
-                    .menuStyle(.borderlessButton).fixedSize().probe("deadline")
-                }
+                whenButton(.deadline, item.deadline.flatMap(Engine.dayDate).map(Days.full), late: Days.presses(item, now: model.now))
+                if item.deadline != nil { clear(L("清掉截止日期")) { $0.setDeadline(item.id, nil) } }
             }
             planRow("bell", L("提醒")) {
-                if let at = item.remind {
-                    DatePicker("", selection: Binding(get: { at }, set: { d in model.act { $0.setRemind(item.id, d) } })).labelsHidden()
-                    clear(L("清掉提醒")) { $0.setRemind(item.id, nil) }
-                } else {
-                    Menu(L("无")) {
-                        ReminderChoices(model: model, item: item)
-                    }
-                    .menuStyle(.borderlessButton).fixedSize()
-                }
+                whenButton(.remind, item.remind.map { Days.full($0) + " " + Days.clock($0) }, late: false)
+                if item.remind != nil { clear(L("清掉提醒")) { $0.setRemind(item.id, nil) } }
             }
             planRow("arrow.clockwise", L("重复")) {
                 RepeatChoices(model: model, item: item, stay: stay)
@@ -165,6 +147,22 @@ struct TaskDetail: View {
                 Text(L("完成后自动排到 {1}", Days.name(Engine.nextDue(d, r, monthDay: item.monthDay, now: model.now), now: model.now)))
                     .font(.system(size: 12)).foregroundStyle(Look.dim).frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+    }
+
+    /// 定没定都是它，点一下就能选
+    private func whenButton(_ kind: When, _ value: String?, late: Bool) -> some View {
+        Button { picking = kind } label: {
+            HStack(spacing: 5) {
+                Text(value ?? L("无")).monospacedDigit().lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).accessibilityHidden(true)
+            }
+            .foregroundStyle(late ? Look.red : value == nil ? Look.dim : .primary)
+            .padding(.horizontal, 9).frame(height: 26).inset(Look.chip, radius: 7).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).fixedSize().probe("pick." + kind.rawValue + (value == nil ? "" : ".set"))
+        .popover(isPresented: Binding(get: { picking == kind }, set: { if !$0, picking == kind { picking = nil } }), arrowEdge: .bottom) {
+            WhenPicker(model: model, item: item, kind: kind, stay: stay) { picking = nil }
         }
     }
 
@@ -512,62 +510,6 @@ struct HandoffSheet: View {
         guard p.runModal() == .OK, let url = p.url else { return }
         extra = AppModel.projectRoot(url.path)
         dir = extra!
-    }
-}
-
-struct DateChoices: View {
-    @ObservedObject var model: AppModel
-    let item: Item
-    var stay: () -> Void = {}
-    /// 不直接改，交给它挪
-    var move: ((String) -> Void)?
-
-    var body: some View {
-        Button(L("今天")) { due(0) }
-        Button(L("明天")) { due(1) }
-        Button(L("下周一")) { due((9 - Calendar.current.component(.weekday, from: Date())) % 7 == 0 ? 7 : (9 - Calendar.current.component(.weekday, from: Date())) % 7) }
-        if item.due != nil { Button(L("清掉日期")) { change { $0.setDue(item.id, nil) } } }
-    }
-
-    private func change(_ change: @escaping (Engine) -> Void) { stay(); withAnimation(.snappy) { model.act(change) } }
-    private func due(_ days: Int) {
-        let day = Engine.day(Calendar.current.date(byAdding: .day, value: days, to: Date())!)
-        if let move { move(day) } else { change { $0.setDue(item.id, day) } }
-    }
-}
-
-/// 最晚哪天做完：先列接下来 7 天，更远的选好以后再改
-struct DeadlineChoices: View {
-    @ObservedObject var model: AppModel
-    let item: Item
-    var stay: () -> Void = {}
-
-    var body: some View {
-        let from = max(item.due ?? "", Engine.day(model.now))
-        ForEach(1..<8, id: \.self) { n in
-            let day = ScheduleView.plus(from, n), name = Days.name(day, now: model.now), full = Days.full(ScheduleView.date(day))
-            Button(name == L("明天") ? name : full) { change { $0.setDeadline(item.id, day) } }
-        }
-        if item.deadline != nil { Divider(); Button(L("清掉截止日期")) { change { $0.setDeadline(item.id, nil) } } }
-    }
-
-    private func change(_ change: @escaping (Engine) -> Void) { stay(); withAnimation(.snappy) { model.act(change) } }
-}
-
-struct ReminderChoices: View {
-    @ObservedObject var model: AppModel
-    let item: Item
-
-    var body: some View {
-        Button(L("1 小时后")) { model.act { $0.setRemind(item.id, Date().addingTimeInterval(3600)) } }
-        if Calendar.current.component(.hour, from: Date()) < 18 { Button(L("今天") + " 18:00") { remind(0, 18) } }
-        Button(L("明天") + " 10:00") { remind(1, 10) }
-        if item.remind != nil { Button(L("清掉提醒")) { model.act { $0.setRemind(item.id, nil) } } }
-    }
-
-    private func remind(_ days: Int, _ hour: Int) {
-        let day = Calendar.current.date(byAdding: .day, value: days, to: Date())!
-        model.act { $0.setRemind(item.id, Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: day)) }
     }
 }
 

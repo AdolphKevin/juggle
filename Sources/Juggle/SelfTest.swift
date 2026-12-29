@@ -60,6 +60,8 @@ enum SelfTest {
                 for x in ["week", "month"] { await tap("report." + x, d.tasksWindow!); shot(d.tasksWindow!, "70-new-" + x) }
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "plan" {
                 await plan(d)
+            } else if ProcessInfo.processInfo.environment["JG_PART"] == "when" {
+                await when(d)
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "tuck" {
                 await tuck(d)
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "langs" {
@@ -903,7 +905,11 @@ enum SelfTest {
             page(w, "independent")
             for n in ["head.check.scratch", "head.glance.scratch", "head.sort.scratch", "head.play.scratch"] { for _ in 0..<4 { hover(n, w); await pause(0.03) } }
             page(w, "independent-hover")
-            m.act { $0.play(focused) }
+            m.act { $0.play(focused) }; await pause(0.4)
+            for x in ["pick.remind.set", "pick.date.set"] {
+                await tap(x, w); await pause(0.4)
+                if let p = w.childWindows?.first(where: { $0.isVisible && $0.className.contains("Popover") }) { page(p, x == "pick.date.set" ? "when-date" : "when-remind"); p.close(); await pause(0.35) } else { check("弹出月历", false, x) }
+            }
             w.setContentSize(NSSize(width: 1080, height: 1040)); await pause(0.3); await tap("section.settings", w); page(w, "settings")
             await tap("section.report", w)
             for x in ["day", "week", "month"] { await tap("report." + x, w); if x == "week" { await tap("report.back", w) }; page(w, "report-" + x) }
@@ -1204,10 +1210,10 @@ enum SelfTest {
         print("已安排：要做好几天的")
         add("迁移旧数据", 0); add("整理素材", -3); add("核对账单", -4)
         m.act { _ in }; await pause(0.4); await tap("card.整理素材", w)
-        check("过了日期的，没有截止日期", within("card.整理素材", "plan.late") && shows("deadline") && !shows("deadline.date"))
+        check("过了日期的，没有截止日期", within("card.整理素材", "plan.late") && shows("pick.deadline") && !shows("pick.deadline.set"))
         m.act { $0.setDeadline(it("整理素材")!.id, k(2)); $0.setDeadline(it("迁移旧数据")!.id, k(9)); $0.setDeadline(it("核对账单")!.id, k(-1)) }
         await pause(0.5); shot(w, "91-plan-deadline")
-        check("定了截止日期，就算今天的，不再是过了日期", within("card.整理素材", "day." + k(0)) && within("card.迁移旧数据", "day." + k(0)) && shows("deadline.date"))
+        check("定了截止日期，就算今天的，不再是过了日期", within("card.整理素材", "day." + k(0)) && within("card.迁移旧数据", "day." + k(0)) && shows("pick.deadline.set"))
         check("截止日期也过了的，还在过了日期里", within("card.核对账单", "plan.late"))
 
         print("已安排：日历")
@@ -1319,6 +1325,77 @@ enum SelfTest {
             for x in ["list", "calendar"] { await tap("plan." + x, w); await pause(0.3); shot(w, "96-plan-\(x)-\(name)") }
         }
         w.appearance = nil
+        w.close()
+    }
+
+    /// 日期、截止日期、提醒：点开直接选，不用先随便定一个
+    static func when(_ d: AppDelegate) async {
+        let m = d.model, cal = Calendar.current, e = m.engine
+        func on(_ n: Int, _ h: Int = 0, _ min: Int = 0) -> Date { cal.date(bySettingHour: h, minute: min, second: 0, of: cal.date(byAdding: .day, value: n, to: Date())!)! }
+        func k(_ n: Int) -> String { Engine.day(on(n, 12)) }
+        func it(_ n: String) -> Item? { e.open.first { $0.name == n } }
+        func shows(_ n: String) -> Bool { Probe.frame(n) != nil }
+        d.openTasks(); await pause(0.5)
+        guard let w = d.tasksWindow else { check("打开任务面板", false); return }
+        func pop() -> NSWindow? { w.childWindows?.first { $0.isVisible && $0.className.contains("Popover") } }
+        /// 点别处收起来：点在标题上，那里没有能按的
+        func away() async {
+            guard pop() != nil, let f = Probe.frame("middle") else { return }
+            await queueClick(at: CGPoint(x: f.minX + 40, y: f.maxY - 60), w)
+            for _ in 0..<10 where pop() != nil { await pause(0.1) }
+        }
+        func add(_ n: String, _ day: Int, _ at: Date? = nil) { let id = e.addItem(n)!; e.setDue(id, k(day)); if let at { e.setRemind(id, at) } }
+        w.setContentSize(NSSize(width: 1080, height: 900)); add("交年终总结", 1, on(1, 10)); m.act { _ in }; await pause(0.3); await tap("section.plan", w)
+
+        print("选日子：任务详情里点一下就能选")
+        add("订机票", 0); m.act { _ in }; await pause(0.3)
+        let trip = it("订机票")!.id
+        await choose(["提醒", "自定义…"], on: "card.订机票", w); await pause(0.6)
+        check("右键选自定义：右边换成它，直接弹出月历，还什么都没定", pop() != nil && shows("when.remind") && shows("head.check.订机票") && it("订机票")?.remind == nil)
+        if let p = pop() {
+            await tap("when.day." + k(3), p)
+            check("点了哪天，还没按定好就不算", it("订机票")?.remind == nil && pop() != nil)
+            func pickers(_ v: NSView) -> [NSDatePicker] { (v as? NSDatePicker).map { [$0] } ?? v.subviews.flatMap(pickers) }
+            if let t = pickers(p.contentView!).first {
+                t.dateValue = on(3, 15, 20); t.sendAction(t.action, to: t.target); await pause(0.2)
+            } else { check("找到选几点的格子", false) }
+            shot(p, "96-when-remind"); await tap("when.save", p); await pause(0.4)
+            check("定好：就是那天那个时间，收起来", it("订机票")?.remind == on(3, 15, 20) && it("订机票")?.due == k(0) && pop() == nil, "\(String(describing: it("订机票")?.remind))")
+        }
+        m.act { $0.setRemind(trip, on(0)) }; await pause(0.3); await tap("pick.remind.set", w); await pause(0.4)
+        if let p = pop() {
+            check("已经过了的时间定不了，说一声", shows("when.gone")); await tap("when.save", p); check("按了也没用", pop() != nil && it("订机票")?.remind == on(0))
+            await tap("when.clear", p); await pause(0.4); check("清掉提醒", it("订机票")?.remind == nil && pop() == nil)
+        } else { check("定了的点一下也能重选", false) }
+        await tap("pick.deadline", w); await pause(0.4)
+        if let p = pop() {
+            shot(p, "96-when-deadline"); await tap("when.day." + k(5), p); await pause(0.4)
+            check("没定过截止日期的，点哪天就是哪天，不用先随便定一个", it("订机票")?.deadline == k(5) && it("订机票")?.due == k(0) && pop() == nil, "\(it("订机票")?.deadline ?? "")")
+        } else { check("点截止日期弹出月历", false) }
+        await tap("pick.deadline.set", w); await pause(0.4)
+        if let p = pop() { await tap("when.day." + k(-1), p); check("截止日期选不到开始以前", it("订机票")?.deadline == k(5)); await away() }
+        await tap("pick.date.set", w); await pause(0.4)
+        if let p = pop() {
+            let next = cal.date(byAdding: .month, value: 2, to: cal.date(from: cal.dateComponents([.year, .month], from: Date()))!)!, far = Engine.day(cal.date(byAdding: .day, value: 14, to: next)!)
+            await tap("when.next", p); await tap("when.next", p); shot(p, "96-when-date"); await tap("when.day." + far, p); await pause(0.5)
+            check("往后翻两个月，选那个月 15 号", it("订机票")?.due == far && pop() == nil, "\(it("订机票")?.due ?? "") \(far)")
+        } else { check("点日期弹出月历", false) }
+        shot(w, "96-when-row")
+        m.act { $0.deleteTask(trip) }; await pause(0.3)
+
+        print("选日子：日历里")
+        await tap("plan.calendar", w); await pause(0.4)
+        press("交年终总结", w); await pause(0.5)
+        if let p = pop() {
+            await tap("pop.date", p); await pause(0.3); check("点日期，原地换成月历", shows("when.date") && !shows("pop.name")); shot(p, "96-when-calendar")
+            await tap("when.day." + k(4), p); await pause(0.5)
+            check("选了就挪过去，还在日历里，能撤销", it("交年终总结")?.due == k(4) && it("交年终总结")?.remind == on(4, 10) && m.schedule.kind == .calendar && shows("undo.text") && pop() == nil)
+            await tap("undo", w); await pause(1.3)
+        } else { check("日历里点日期", false) }
+        await choose(["提醒", "自定义…"], on: "chip.交年终总结", w); await pause(0.6)
+        check("日历里右键自定义，就在那一格旁边弹出来，不离开日历", pop() != nil && shows("when.remind") && m.schedule.kind == .calendar)
+        await away(); check("点别处就收起来，什么都没改", pop() == nil && it("交年终总结")?.remind == on(1, 10)); press("交年终总结", w); await pause(0.5)
+        check("下次点它，还是先看它是什么", shows("pop.name") && !shows("when.remind")); await away()
         w.close()
     }
 
@@ -1520,6 +1597,35 @@ enum SelfTest {
                 if inside && area.options.contains(.mouseMoved) { owner.mouseMoved(with: moved) }
             }
         }
+    }
+
+    /// 右键点开菜单，一层层选下去。菜单开着时这边会停住，所以等它一开就在里面按
+    static func choose(_ path: [String], on name: String, _ w: NSWindow) async {
+        guard let f = Probe.frame(name) else { check("找到 \(name)", false, "\(Probe.names)"); return }
+        var hit = false, began = false, titles: [String] = []
+        let seen = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+            guard let top = note.object as? NSMenu, !began else { return }
+            began = true
+            var tries = 0
+            let t = Timer(timeInterval: 0.1, repeats: true) { t in // 菜单转起自己的循环以后才收得到
+                tries += 1
+                var menu = top
+                for x in path.dropLast() {
+                    guard let sub = menu.items.first(where: { $0.title == x })?.submenu else { break }
+                    sub.delegate?.menuNeedsUpdate?(sub); sub.update(); menu = sub
+                }
+                let i = menu.items.firstIndex { $0.title == path.last }
+                guard i != nil || tries > 20 else { return }
+                t.invalidate(); top.cancelTrackingWithoutAnimation()
+                if let i { hit = true; menu.performActionForItem(at: i) } else { titles = menu.items.map(\.title) }
+            }
+            RunLoop.main.add(t, forMode: .eventTracking); RunLoop.main.add(t, forMode: .common)
+        }
+        let at = CGPoint(x: f.midX, y: f.midY)
+        func ev(_ t: NSEvent.EventType) -> NSEvent { NSEvent.mouseEvent(with: t, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)! }
+        NSApp.postEvent(ev(.rightMouseUp), atStart: false); NSApp.sendEvent(ev(.rightMouseDown))
+        await pause(0.3); NotificationCenter.default.removeObserver(seen)
+        check("右键菜单里有 \(path.joined(separator: " › "))", hit, "\(titles)")
     }
 
     /// 按名字点控件的正中间

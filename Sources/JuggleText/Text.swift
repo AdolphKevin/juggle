@@ -111,6 +111,13 @@ public enum Dates {
         return (year ? "\(c.year!) 年 " : "") + "\(c.month!) 月 \(c.day!) 日"
     }
 
+    /// 2026 年 12 月，December 2026
+    public static func month(_ d: Date) -> String {
+        guard Lang.current.isChinese else { return write(d, "yMMMM") }
+        let c = Calendar.current.dateComponents([.year, .month], from: d)
+        return "\(c.year!) 年 \(c.month!) 月"
+    }
+
     /// 周三，Wed
     public static func weekday(_ d: Date) -> String { write(d, "EEE") }
 

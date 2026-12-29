@@ -374,6 +374,7 @@ private struct PlanChip: View {
     let acts: PlanActs
 
     @SwiftUI.State private var shown = false
+    @SwiftUI.State private var picking: When?
     @SwiftUI.State private var hovering = false
 
     var body: some View {
@@ -387,8 +388,9 @@ private struct PlanChip: View {
             .help(slot.item.name)
             .onTapGesture { shown = true } // 用按钮的话，按下去就拖不动了
             .drags(slot.item, on: slot.doneAt == nil)
-            .contextMenu { TaskMenu(model: model, item: slot.item, stay: {}) }
-            .popover(isPresented: $shown, arrowEdge: .bottom) { PlanPop(model: model, slot: slot, acts: acts) { shown = false } }
+            .contextMenu { TaskMenu(model: model, item: slot.item, when: { picking = $0; shown = true }) }
+            .popover(isPresented: $shown, arrowEdge: .bottom) { PlanPop(model: model, slot: slot, acts: acts, picking: picking) { shown = false } }
+            .onChange(of: shown) { if !shown { picking = nil } }
             .accessibilityElement(children: .ignore).accessibilityLabel(mark.isEmpty ? slot.spoken : mark + " " + slot.spoken)
             .accessibilityAddTraits(.isButton).accessibilityAction { shown = true }
             .probe(tag + slot.item.name)
@@ -411,7 +413,7 @@ private struct MoreButton: View {
             .buttonStyle(.plain)
             .popover(isPresented: $shown, arrowEdge: .bottom) {
                 if let s = items.first(where: { $0.id == chosen }) {
-                    PlanPop(model: model, slot: s, acts: acts) { shown = false }
+                    PlanPop(model: model, slot: s, acts: acts, picking: nil) { shown = false }
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(title).font(.system(size: 13, weight: .semibold)).padding(.bottom, 4)
@@ -433,9 +435,17 @@ private struct PlanPop: View {
     @ObservedObject var model: AppModel
     let slot: Slot
     let acts: PlanActs
+    /// 正在给哪一样挑日子，整个换成月历
+    @SwiftUI.State var picking: When?
     var close: () -> Void
 
     var body: some View {
+        if let kind = picking {
+            WhenPicker(model: model, item: slot.item, kind: kind, move: { acts.move(slot.item.id, $0) }, close: close)
+        } else { summary }
+    }
+
+    @ViewBuilder private var summary: some View {
         let item = slot.item, real = item.subs.filter { $0.suggestedBy == nil }, day = model.engine.planDay(item, model.now)
         let facts = [slot.doneAt == nil ? Days.plan(item, now: model.now, under: day, deadline: false) : "", real.isEmpty ? "" : L("子任务 {1}/{2}", real.filter(\.done).count, real.count)].filter { !$0.isEmpty }
         VStack(alignment: .leading, spacing: 10) {
@@ -449,14 +459,10 @@ private struct PlanPop: View {
                 row(L("已完成〔单个任务〕")) { Text(Days.full(at) + " " + Days.clock(at)).probe("pop.done") }
             } else {
                 row(L("日期")) {
-                    Menu((item.due ?? day).flatMap(Engine.dayDate).map(Days.full) ?? L("无")) {
-                        DateChoices(model: model, item: item, move: { day in close(); acts.move(item.id, day) })
-                    }
-                    .menuStyle(.borderlessButton).fixedSize().probe("pop.date")
+                    value((item.due ?? day).flatMap(Engine.dayDate), .date).probe("pop.date")
                 }
                 row(L("截止日期")) {
-                    Menu(item.deadline.flatMap(Engine.dayDate).map(Days.full) ?? L("无")) { DeadlineChoices(model: model, item: item) }
-                        .menuStyle(.borderlessButton).fixedSize().probe("pop.deadline")
+                    value(item.deadline.flatMap(Engine.dayDate), .deadline).probe("pop.deadline")
                 }
             }
             HStack {
@@ -466,6 +472,17 @@ private struct PlanPop: View {
             }
         }
         .font(.system(size: 13)).monospacedDigit().padding(16).frame(width: 280, alignment: .leading).background(Look.card)
+    }
+
+    private func value(_ date: Date?, _ kind: When) -> some View {
+        Button { picking = kind } label: {
+            HStack(spacing: 5) {
+                Text(date.map(Days.full) ?? L("无"))
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Look.dim).accessibilityHidden(true)
+            }
+            .fixedSize().contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func row(_ name: String, @ViewBuilder _ value: () -> some View) -> some View {

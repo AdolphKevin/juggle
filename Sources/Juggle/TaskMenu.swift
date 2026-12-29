@@ -4,7 +4,7 @@ import JuggleText
 
 /// 需要输入或确认的操作都交给任务面板。小窗关闭后，面板仍持有这次请求。
 struct DetailRequest: Equatable {
-    enum Action { case rename, add, delete, ignore }
+    enum Action: Equatable { case rename, add, delete, ignore, when(When) }
     let id: UUID
     let action: Action
 }
@@ -38,6 +38,8 @@ struct TaskMenu: View {
     @ObservedObject var model: AppModel
     let item: Item
     var rename: (() -> Void)?
+    /// 在哪里弹出月历；没有就去任务面板里弹
+    var when: ((When) -> Void)?
     var stay: () -> Void = {}
 
     private var e: Engine { model.engine }
@@ -58,9 +60,9 @@ struct TaskMenu: View {
             Menu(L("归到别的任务下")) { TuckChoices(model: model, item: current) }
             moveChats(current)
             Divider()
-            Menu(L("日期")) { DateChoices(model: model, item: current, stay: stay) }
-            Menu(L("截止日期")) { DeadlineChoices(model: model, item: current, stay: stay) }
-            Menu(L("提醒")) { ReminderChoices(model: model, item: current) }
+            Menu(L("日期")) { choices(.date, current) }
+            Menu(L("截止日期")) { choices(.deadline, current) }
+            Menu(L("提醒")) { choices(.remind, current) }
             Menu(L("重复")) { RepeatChoices(model: model, item: current, stay: stay).pickerStyle(.inline) }
             Divider()
             Button(L("改名")) {
@@ -80,6 +82,12 @@ struct TaskMenu: View {
         } else if let done = model.state.done.last(where: { $0.id == item.id }) {
             Button(L("放回进行中")) { model.toggle(done.item, done: true) }
             openChats(model.state.talks.filter { done.sessions.contains($0.id) })
+        }
+    }
+
+    private func choices(_ kind: When, _ current: Item) -> some View {
+        WhenChoices(model: model, item: current, kind: kind, stay: stay) {
+            if let when { when(kind) } else { model.request(current, .when(kind)) }
         }
     }
 
