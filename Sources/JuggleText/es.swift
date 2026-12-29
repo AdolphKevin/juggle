@@ -247,6 +247,7 @@ let esTexts: [String: String] = [
     "列表": "Lista",
     "日历": "Calendario",
     "过了日期": "Atrasadas",
+    "更早还有 {1} 个过了日期": "{1} {1:atrasada|atrasadas} de antes",
     "还没有已安排的任务": "Nada programado",
     "定了日期的任务按天列在这里": "Las tareas con fecha aparecen aquí por día",
     "“{1}”挪到了 {2}": "«{1}» movida al {2}",

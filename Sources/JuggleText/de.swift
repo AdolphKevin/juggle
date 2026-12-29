@@ -247,6 +247,7 @@ let deTexts: [String: String] = [
     "列表": "Liste",
     "日历": "Kalender",
     "过了日期": "Überfällig",
+    "更早还有 {1} 个过了日期": "{1} weitere früher überfällig",
     "还没有已安排的任务": "Nichts geplant",
     "定了日期的任务按天列在这里": "Aufgaben mit Datum stehen hier nach Tagen",
     "“{1}”挪到了 {2}": "„{1}“ auf {2} verschoben",

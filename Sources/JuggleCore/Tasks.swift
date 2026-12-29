@@ -301,6 +301,17 @@ public extension Engine {
 
 // MARK: - 日期、提醒、重复
 
+/// 日历里的一个任务，从哪天画到哪天
+public struct Slot: Identifiable, Equatable {
+    public var item: Item
+    public var from: String, to: String
+    /// 过了日期还没做完
+    public var late = false
+    /// 什么时候做完的
+    public var doneAt: Date?
+    public var id: UUID { item.id }
+}
+
 public extension Engine {
     private static func date(_ day: String) -> Date? {
         let p = day.split(separator: "-").compactMap { Int($0) }
@@ -329,6 +340,18 @@ public extension Engine {
         } }
         .sorted { ($0.day, $0.at, $0.i) < ($1.day, $1.at, $1.i) }
         .map { ($0.day, $0.item) }
+    }
+
+    /// 日历里从 first 到 last 这些天有什么，以前的也在。没做完的在前，过了日期也留在原来那天；
+    /// 做完的在后，按当时定的日子放，提前做完或者没定日子的放在做完那天
+    func slots(from first: String, to last: String, now: Date) -> [Slot] {
+        let todo = scheduled(now).map { s in Slot(item: s.item, from: s.item.due ?? s.day, to: s.item.lastDay ?? s.day, late: isLate(s.item, now)) }
+        let start = Self.date(first).map(Calendar.current.startOfDay) ?? .longAgo // 这之前做完的，不会画到后面来
+        let done = state.done.filter { $0.at >= start }.sorted { $0.at < $1.at }.map { d in
+            let end = Self.day(d.at)
+            return Slot(item: d.item, from: min(d.item.due ?? end, end), to: min(d.item.lastDay ?? end, end), doneAt: d.at)
+        }
+        return (todo + done).filter { $0.from <= last && $0.to >= first }
     }
 
     /// 挪到某一天：从那天开始做，截止日期不动。只定了提醒的，挪的是提醒

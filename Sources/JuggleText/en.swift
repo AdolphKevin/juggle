@@ -247,6 +247,7 @@ let enTexts: [String: String] = [
     "列表": "List",
     "日历": "Calendar",
     "过了日期": "Overdue",
+    "更早还有 {1} 个过了日期": "{1} more overdue earlier",
     "还没有已安排的任务": "Nothing scheduled",
     "定了日期的任务按天列在这里": "Tasks with a date are listed here by day",
     "“{1}”挪到了 {2}": "“{1}” moved to {2}",

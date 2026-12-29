@@ -682,6 +682,28 @@ scene("截止日期") {
     let back = try! JSONDecoder().decode(State.self, from: JSONEncoder().encode(e.state)); check("存盘再读回来还在", back == e.state)
 }
 
+scene("日历里看以前的") {
+    let day0 = Engine.dayDate("2026-12-28")!
+    func on(_ days: Int, _ hours: Double = 0) -> Date { Calendar.current.date(byAdding: .day, value: days, to: day0)!.addingTimeInterval(hours * 3600) }
+    func due(_ days: Int) -> String { Engine.day(on(days)) }
+    let e = Engine(); _ = e.tick(now: on(-30))
+    func add(_ n: String, _ day: Int?, until: Int? = nil, done: Int? = nil) {
+        let id = e.addItem(n, at: on(-30))!
+        e.setDue(id, day.map(due), now: on(-30)); if let until { e.setDeadline(id, due(until), now: on(-30)) }
+        if let done { if e.item(id) == nil { e.completeLater(id, at: on(done, 1)) } else { e.removeItem(id, at: on(done, 1)) } }
+    }
+    func list(_ a: Int, _ b: Int) -> [String] { e.slots(from: due(a), to: due(b), now: on(0)).map { "\($0.from.suffix(5))~\($0.to.suffix(5)) \($0.item.name)" + ($0.doneAt != nil ? " 完" : $0.late ? " 过" : "") } }
+    add("写周报", -3); add("订会议室", 2); add("迁移数据", -5, until: 4); add("核对账单", -12, until: -9)
+    add("按时做完", -4, done: -4); add("拖了两天", -6, done: -4); add("提前做完", -1, done: -3); add("还没到日子就做完", 6, done: -2); add("没定日子", nil, done: -5)
+    add("做了几天", -10, until: -6, done: -7); add("几天的拖过了", -13, until: -11, done: -8); add("很早以前", -25, done: -25)
+    check("没做完的在前，过了日期也留在原来那天；做完的按当时定的日子放，提前做完的放在做完那天",
+          list(-6, 6) == ["12-25~12-25 写周报 过", "12-23~01-01 迁移数据", "12-30~12-30 订会议室",
+                          "12-23~12-23 没定日子 完", "12-24~12-24 按时做完 完", "12-22~12-22 拖了两天 完", "12-25~12-25 提前做完 完", "12-26~12-26 还没到日子就做完 完"], "\(list(-6, 6))")
+    check("要做好几天的，做完了也从开始画到做完；过了截止才做完的，画到截止", list(-14, -7).contains("12-18~12-21 做了几天 完") && list(-14, -7).contains("12-15~12-17 几天的拖过了 完"), "\(list(-14, -7))")
+    check("要做好几天的过了截止，留在原来那几天", list(-14, -7).contains("12-16~12-19 核对账单 过") && !list(-6, 6).contains { $0.contains("核对账单") })
+    check("只露出一截的也算，不在这些天里的不给", list(3, 6) == ["12-23~01-01 迁移数据"] && list(-28, -20) == ["12-03~12-03 很早以前 完"], "\(list(3, 6)) \(list(-28, -20))")
+}
+
 scene("归错了能撤销") {
     /// 不管先后，只看内容。归过去的那一刻结过一次账，所以专注记录按任务合起来比
     func same(_ a: State, _ b: State) -> Bool {

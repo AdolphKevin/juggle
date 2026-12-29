@@ -58,7 +58,7 @@ struct TaskPanelView: View {
                     case .report:
                         Timed(model: model, read: { model.now }) { ReportView(model: model, open: reveal, now: $0).id(Lang.current) }
                     case .plan: ScheduleView(model: model, selected: selected?.id) { picked = $0 }.id(Lang.current)
-                    default: list(lists[section] ?? [], selected?.id).id(Lang.current)
+                    default: list(lists[section] ?? [], selected?.id).id("\(section) \(Lang.current)") // 换一栏就从头看，不停在上一栏翻到的地方
                     }
                 }
                 .overlay(alignment: .bottomLeading) { UndoBar(model: model).padding(.horizontal, 18) }
@@ -142,43 +142,54 @@ struct TaskPanelView: View {
 
     private func rows(_ all: [Item], _ selected: UUID?) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(section.title).font(.system(size: 21, weight: .semibold))
-                stats
-                if section != .done {
-                    TextField("＋ " + (section == .later ? L("记下以后做的，回车保存") : L("新建任务，回车保存")), text: $draft)
-                        .textFieldStyle(.plain).padding(.horizontal, 12).frame(height: 38)
-                        .card()
-                        .onSubmit(add).probe("newTask")
+            // 往下翻时顶上这一栏留着不动。放在列表里面，才和任务一样宽
+            LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
+                SwiftUI.Section { cards(all, selected).padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 18) } header: {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(section.title).font(.system(size: 21, weight: .semibold))
+                        stats
+                    }
+                    .padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 8)
+                    .background { Look.page.probe("list.top").padding(.top, -60) } // 一直盖到窗口顶，任务不会从标题上面露出来
                 }
-                VStack(spacing: 5) {
-                    if section == .done {
-                        let days = e.doneByDay(model.now, also: picked)
-                        ForEach(days) { day in
-                            Text(day.title).font(.system(size: 12)).foregroundStyle(Look.dim)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.top, day.id == days.first?.id ? 0 : 10).probe("day." + day.title)
-                            ForEach(day.items) { d in
-                                TaskCard(model: model, item: d.item, done: true, doneAt: d.at, on: d.id == selected) { picked = d.id }.probe("card." + d.item.name)
-                            }
+            }
+        }
+    }
+
+    private func cards(_ all: [Item], _ selected: UUID?) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if section != .done {
+                TextField("＋ " + (section == .later ? L("记下以后做的，回车保存") : L("新建任务，回车保存")), text: $draft)
+                    .textFieldStyle(.plain).padding(.horizontal, 12).frame(height: 38)
+                    .card()
+                    .onSubmit(add).probe("newTask")
+            }
+            VStack(spacing: 5) {
+                if section == .done {
+                    let days = e.doneByDay(model.now, also: picked)
+                    ForEach(days) { day in
+                        Text(day.title).font(.system(size: 12)).foregroundStyle(Look.dim)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, day.id == days.first?.id ? 0 : 10).probe("day." + day.title)
+                        ForEach(day.items) { d in
+                            TaskCard(model: model, item: d.item, done: true, doneAt: d.at, on: d.id == selected) { picked = d.id }.probe("card." + d.item.name)
                         }
-                        if days.isEmpty { EmptyNote(section: section, text: L("最近 7 天还没有完成的任务"), hint: L("完成的任务按日期列在这里")) }
-                    } else {
-                        ForEach(all) { it in
-                            TaskCard(model: model, item: it, done: false, on: it.id == selected, tucks: true) { picked = it.id }
-                                .drags(it).probe("card." + it.name)
-                        }
-                        if all.isEmpty {
-                            switch section {
-                            case .wait: EmptyNote(section: section, text: L("没有任务在等你"), hint: L("Agent 停下来等你处理时，会出现在这里"))
-                            case .later: EmptyNote(section: section, text: L("没有稍后做的任务"), hint: L("不急的先记在这里"))
-                            default: EmptyNote(section: section, text: L("手上还没有任务"), hint: L("在上面写一个，回车就加进来"))
-                            }
+                    }
+                    if days.isEmpty { EmptyNote(section: section, text: L("最近 7 天还没有完成的任务"), hint: L("完成的任务按日期列在这里")) }
+                } else {
+                    ForEach(all) { it in
+                        TaskCard(model: model, item: it, done: false, on: it.id == selected, tucks: true) { picked = it.id }
+                            .drags(it).probe("card." + it.name)
+                    }
+                    if all.isEmpty {
+                        switch section {
+                        case .wait: EmptyNote(section: section, text: L("没有任务在等你"), hint: L("Agent 停下来等你处理时，会出现在这里"))
+                        case .later: EmptyNote(section: section, text: L("没有稍后做的任务"), hint: L("不急的先记在这里"))
+                        default: EmptyNote(section: section, text: L("手上还没有任务"), hint: L("在上面写一个，回车就加进来"))
                         }
                     }
                 }
             }
-            .padding(18)
         }
     }
 

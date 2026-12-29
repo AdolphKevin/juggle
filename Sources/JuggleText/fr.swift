@@ -247,6 +247,7 @@ let frTexts: [String: String] = [
     "列表": "Liste",
     "日历": "Calendrier",
     "过了日期": "En retard",
+    "更早还有 {1} 个过了日期": "{1} en retard plus tôt",
     "还没有已安排的任务": "Rien de planifié",
     "定了日期的任务按天列在这里": "Les tâches datées s’affichent ici, jour par jour",
     "“{1}”挪到了 {2}": "«\u{00A0}{1}\u{00A0}» déplacée au {2}",

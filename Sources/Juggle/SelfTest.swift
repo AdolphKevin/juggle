@@ -911,7 +911,10 @@ enum SelfTest {
             w.setContentSize(NSSize(width: lang.isCompact ? 940 : 960, height: 668)); await pause(0.3); await tap("section.now", w)
             page(w, "small")
             await tap("section.report", w); await tap("report.week", w); await tap("report.back", w); page(w, "small-report"); m.report = ReportPage()
-            await tap("section.plan", w); page(w, "small-plan"); await tap("plan.calendar", w); await tap("plan.next", w); page(w, "small-plan-calendar"); m.schedule = SchedulePage(); await tap("section.now", w)
+            await tap("section.plan", w); page(w, "small-plan")
+            let first = m.state.items[0], day = Calendar.current.date(byAdding: .day, value: -20, to: Date())! // 有过了日期的，那句话才出来
+            m.act { $0.setDue(first.id, Engine.day(day)) }; await tap("plan.calendar", w); await tap("plan.next", w); page(w, "small-plan-calendar")
+            m.act { $0.setDue(first.id, first.due) }; m.schedule = SchedulePage(); await tap("section.now", w)
             w.setContentSize(NSSize(width: 960, height: 760)) // 最小的窗口里它在底下，要滚才看得到
             await pause(0.4); await tap("hand.Fix totals", w)
             for _ in 0..<30 where w.attachedSheet == nil { await pause(0.1) }
@@ -1211,7 +1214,20 @@ enum SelfTest {
         await tap("plan.calendar", w); await pause(0.3); shot(w, "92-plan-calendar")
         check("从这周一起四周，铺满中间", shows("day." + k(monday)) && shows("day." + k(monday + 27)) && !shows("day." + k(monday + 28)) && !shows("day." + k(monday - 1)) && abs(gap()) < 1, "\(gap())")
         check("任务在那天的格子里，格子不会被撑大", within("chip.交年终总结", "day." + k(1)) && within("chip.体检", "day." + k(9)) && Set((0..<28).map { Int(Probe.frame("day." + k(monday + $0))!.height.rounded()) }).count == 1)
-        check("过了日期的单独在上面，不在格子里", within("chip.回复供应商报价", "plan.late"))
+        /// 过了日期的里面，现在这几周里看得到、也确实在自己那几天的
+        func inPlace(_ it: Item) -> Bool {
+            guard let until = it.deadline else { return within("chip." + it.name, "day." + it.due!) }
+            guard let end = Probe.frame("day." + until) else { return false }
+            for x in 0..<4 {
+                guard let bar = Probe.frame("bar.\(x)." + it.name) else { continue }
+                if abs(bar.maxX - end.maxX) < 10, bar.minY >= end.minY, bar.maxY <= end.maxY { return true }
+            }
+            return false
+        }
+        func lateItems() -> [Item] { m.engine.scheduled(m.now).filter { $0.day < k(0) }.map(\.item) }
+        func lateSeen() -> Set<String> { Set(lateItems().filter(inPlace).map(\.name)) }
+        let before = m.engine.scheduled(m.now).filter { $0.day < k(monday) }.map(\.item.name), late = Set(lateItems().map(\.name))
+        check("过了日期的在原来那天的格子里，上面不再单列；比这周还早的，说一声还有几个", lateSeen() == late.subtracting(before) && !shows("plan.late") && shows("plan.earlier") == !before.isEmpty, "\(lateSeen()) \(before)")
         let cell = Probe.frame("day." + k(busy))!, row = m.engine.scheduled(m.now).filter { $0.day == k(busy) }.map(\.item.name)
         check("那天有提醒的排最前", row.first == "招聘面试" && within("chip.招聘面试", "day." + k(busy)))
         let seen = row.filter { shows("chip." + $0) }.count
@@ -1247,7 +1263,7 @@ enum SelfTest {
         if let p = pop() {
             check("弹出它是什么", shows("pop.name") && shows("pop.date") && shows("pop.deadline")); shot(p, "93-plan-pop")
             await tap("pop.finish", p); await pause(0.4)
-            check("点完成，从日历里收走，说一声", it("交年终总结") == nil && !shows("chip.交年终总结") && shows("undo.text"))
+            check("提前做完的，挪到今天那格、不再占着以后那天，说一声", it("交年终总结") == nil && !within("chip.交年终总结", "day." + k(1)) && within("chip.交年终总结", "day." + k(0)) && shows("undo.text"))
             await tap("undo", w); await pause(1.3)
             check("撤销，回到那天，还是不在进行中", it("交年终总结")?.due == k(1) && shows("chip.交年终总结") && m.engine.item(it("交年终总结")!.id) == nil)
         } else { check("弹出它是什么", false, "\(String(describing: w.childWindows))") }
@@ -1264,7 +1280,34 @@ enum SelfTest {
 
         print("已安排：翻页")
         await tap("plan.calendar", w)
-        await tap("plan.back", w); check("不能翻到这周以前", m.schedule.from == nil)
+        func did(_ n: String, _ day: Int?, _ done: Int) { let id = e.addItem(n, at: on(done, 9))!; e.setDue(id, day.map(k)); e.removeItem(id, at: on(done, 17)) }
+        did("按时做完的", monday - 5, monday - 5); did("拖了几天的", monday - 6, monday - 3); did("提前做完的", monday - 2, monday - 4); did("没定日子的", nil, monday - 3)
+        add("归档旧项目", -40); e.forgetRemoved(); m.act { _ in }; await pause(0.4)
+        await tap("plan.back", w); await pause(0.2)
+        check("能往前翻一周，这周还在下面", shows("day." + k(monday - 7)) && shows("day." + k(monday)) && !shows("day." + k(monday + 21)) && shows("plan.home"))
+        check("做完的也在，按当时定的日子放；提前做完、没定日子的在做完那天", within("chip.按时做完的", "day." + k(monday - 5)) && within("chip.拖了几天的", "day." + k(monday - 6)) && within("chip.提前做完的", "day." + k(monday - 4)) && within("chip.没定日子的", "day." + k(monday - 3)))
+        check("上周过了日期的，也在自己那天", lateSeen() == late, "\(lateSeen())"); shot(w, "95-plan-past")
+        await drag("chip.回复供应商报价", to: "day." + k(0), w)
+        for _ in 0..<20 where within("chip.回复供应商报价", "day." + k(-2)) { await pause(0.1) } // 等它收完
+        check("从以前的日子拖到今天", it("回复供应商报价")?.due == k(0) && !within("chip.回复供应商报价", "day." + k(-2)), "\(it("回复供应商报价")?.due ?? "") \(String(describing: Probe.frame("chip.回复供应商报价")))")
+        await tap("undo", w); check("撤销，又回到原来那天", it("回复供应商报价")?.due == k(-2) && within("chip.回复供应商报价", "day." + k(-2)))
+        press("回复供应商报价", w); await pause(0.5)
+        if let p = pop() {
+            await tap("pop.finish", p); await pause(0.4)
+            check("过了日期的补做完，还留在原来那天", it("回复供应商报价") == nil && within("chip.回复供应商报价", "day." + k(-2)))
+            await tap("undo", w); await pause(1.3)
+        } else { check("以前的也点得开", false) }
+        press("按时做完的", w); await pause(0.5)
+        if let p = pop() {
+            check("做完的点开，写着哪天做完，不能再点完成", shows("pop.done") && !shows("pop.finish") && !shows("pop.date")); shot(p, "95-plan-past-pop")
+            await tap("pop.open", p); await pause(0.6)
+            check("打开做完的任务：去已完成，右边是它", m.section == .done && shows("head.check.按时做完的") && shows("card.按时做完的"), "\(m.section)")
+        } else { check("做完的也点得开", false) }
+        await tap("section.plan", w); m.schedule = SchedulePage(kind: .calendar); await pause(0.4)
+        var met = lateSeen(), hops = 0
+        while shows("plan.earlier"), hops < 5 { await tap("plan.earlier", w); await pause(0.2); met.formUnion(lateSeen()); hops += 1 }
+        check("点“更早还有几个”一路翻过去，过了日期的一个不漏", met == late.union(["归档旧项目"]) && hops > 0 && !shows("plan.earlier") && within("chip.归档旧项目", "day." + k(-40)), "\(met) \(hops)")
+        await tap("plan.home", w); check("一下就回到这周", m.schedule.from == nil && !shows("plan.home"))
         await tap("plan.next", w); await tap("plan.next", w)
         check("往后翻两周", !shows("day." + k(monday + 13)) && shows("day." + k(monday + 14)) && shows("day." + k(monday + 41)))
         await tap("plan.home", w)
@@ -1324,6 +1367,25 @@ enum SelfTest {
         check("稍后做的也能归，还在稍后做", m.state.later.first { $0.name == "想想明年" }?.subs.map(\.name) == ["年会节目"])
         m.act { $0.addItem("买车票"); $0.addItem("交年终总结") }; await tap("section.plan", w); await tap("card.买车票", w); await drag("card.交年终总结", to: "detail", w)
         check("在已安排里，拖到右边也能归", it("买车票")?.subs.map(\.name) == ["交年终总结"] && it("交年终总结") == nil)
+
+        print("往下翻，顶上那一栏不动")
+        for i in 1...30 {
+            m.engine.removeItem(m.engine.addItem("做完的 \(i)")!); m.engine.addLater("以后做的 \(i)")
+            m.engine.agentSaid(session: "w\(i)", agent: "claude", dir: "/w/note\(i)", at: Date()); m.engine.agentStopped(session: "w\(i)", agent: "claude", dir: "/w/note\(i)", text: "好了", at: Date())
+        }
+        m.engine.forgetRemoved(); m.act { _ in }
+        func lists(_ v: NSView) -> [NSScrollView] { (v as? NSScrollView).map { [$0] } ?? v.subviews.flatMap(lists) }
+        for (x, title) in [("now", "进行中"), ("wait", "等你处理"), ("later", "稍后做"), ("done", "已完成")] {
+            await tap("section." + x, w); await pause(0.4)
+            let rows = Probe.names.filter { $0.hasPrefix("card.") }.compactMap { n in Probe.frame(n).map { (name: n, at: $0) } }
+            guard let row = rows.max(by: { $0.at.minY < $1.at.minY }), let stat = Probe.frame("stat.focus"), let top = Probe.frame("list.top"),
+                  let list = lists(w.contentView!).first(where: { $0.convert($0.bounds, to: nil).contains(CGPoint(x: row.at.midX, y: row.at.midY)) }) else { check("\(title)：找到列表", false); continue }
+            check("\(title)：上一栏翻下去了，切过来还是从头开始", rows.count > 20 && row.at.maxY < stat.minY)
+            list.contentView.scroll(to: CGPoint(x: 0, y: list.contentView.bounds.minY + 400)); list.reflectScrolledClipView(list.contentView); await pause(0.4); shot(w, "99-scrolled-" + x)
+            let moved = (Probe.frame(row.name)?.minY ?? 0) - row.at.minY, now = Probe.frame("stat.focus")
+            check("\(title)：任务往上走，那一栏不动", abs(moved - 400) < 2 && now == stat, "\(moved) \(String(describing: now)) \(stat)")
+            check("\(title)：那一栏和任务一样宽，一直盖到窗口顶", Probe.frame("list.top") == top && top.maxY >= w.contentView!.bounds.height && abs((top.minX + 18) - row.at.minX) < 1 && abs((top.maxX - 18) - row.at.maxX) < 1, "\(top) \(row.at)")
+        }
         w.close()
     }
 

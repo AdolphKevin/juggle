@@ -247,6 +247,7 @@ let ptTexts: [String: String] = [
     "列表": "Lista",
     "日历": "Calendário",
     "过了日期": "Atrasadas",
+    "更早还有 {1} 个过了日期": "{1} {1:atrasada|atrasadas} de antes",
     "还没有已安排的任务": "Nada agendado",
     "定了日期的任务按天列在这里": "As tarefas com data aparecem aqui por dia",
     "“{1}”挪到了 {2}": "“{1}” movida para {2}",
