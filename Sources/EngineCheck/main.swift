@@ -15,9 +15,10 @@ func scene(_ name: String, _ body: () -> Void) { print(name); body() }
 let t0 = Date(timeIntervalSince1970: 1_800_000_000 + 36_500 * 86400)
 func at(_ min: Double) -> Date { t0.addingTimeInterval(min * 60) }
 
-func fresh() -> (Engine, flow: UUID, kb: UUID, metrics: UUID) {
+/// now：哪一刻建的，日期跟着它定
+func fresh(_ now: Date = Date()) -> (Engine, flow: UUID, kb: UUID, metrics: UUID) {
     let e = Engine()
-    return (e, e.addItem("flowboard")!, e.addItem("kb-unanswered")!, e.addItem("metrics")!)
+    return (e, e.addItem("flowboard", at: now)!, e.addItem("kb-unanswered", at: now)!, e.addItem("metrics", at: now)!)
 }
 /// 从对话新建、没有绑定目录的任务
 func independent(_ e: Engine) -> [String] { e.open.filter { $0.titleFrom != nil && $0.dirs.isEmpty }.map(\.name) }
@@ -281,6 +282,7 @@ scene("Agent：没在计时就开口") {
     e.endEarly(now: at(34)); e.agentSaid(session: "n", agent: "c", dir: "/w/new", at: at(35))
     check("没归属的地方说话，就是新任务，马上开始专注它", e.state.phase == .running && e.main?.name == "new" && independent(e) == ["new"] && e.state.start == at(35))
     e.agentSaid(session: "n2", agent: "c", dir: "/w/new", at: at(36))
+    let root = Engine(); root.agentSaid(session: "r", agent: "codex", dir: "/", at: at(35)); check("在根目录里说话，任务不叫“/”", root.main?.name == L("没有标题的对话"), root.main?.name ?? "")
     check("同一目录再开一个对话，是另一个任务，换过去，计时不停", e.state.items.count == 5 && independent(e) == ["new", "new"] && e.main?.id == of(e, "n2") && e.state.start == at(35))
     e.agentSaid(session: "p", agent: "c", dir: "/w/other", at: at(37))
     check("正专注着，去别的新目录说话，当场换过去，计时不停", e.main?.name == "other" && e.state.end == at(60) && e.toms(e.state.items[3], now: at(40)).map(\.seconds) == [60] && e.toms(e.state.items[4], now: at(40)).map(\.seconds) == [60])
@@ -505,8 +507,8 @@ scene("日期与重复") {
     check("每个工作日跳过周末", next("2026-12-25", .work) == "2026-12-28")
     check("31 号遇到小月落在月底", next("2027-01-31", .month) == "2027-02-28")
     check("之后的大月还是 31 号", next("2027-02-28", .month, 31) == "2027-03-31")
-    let (e, _, kb, _) = fresh(); let now = Engine.dayDate("2026-12-24")!
-    e.setRepeat(kb, .month, now: now)
+    let now = Engine.dayDate("2026-12-24")!, (e, _, kb, _) = fresh(now)
+    e.setDue(kb, nil, now: now); e.setRepeat(kb, .month, now: now)
     check("没定日期就选重复，从今天算起", e.task(kb)?.due == "2026-12-24")
     e.setRemind(kb, now.addingTimeInterval(3600)); let s = e.addSub(kb, "列出来")!; e.addSub(kb, "写成文档", suggestedBy: "claude")
     e.setSub(kb, s, done: true, at: now); e.removeItem(kb, at: now)
@@ -526,23 +528,26 @@ scene("进行中只放今天要做的") {
     func due(_ days: Int) -> String { Engine.day(on(days)) }
     func now(_ e: Engine) -> Set<String> { Set(e.state.items.map(\.name)) }
     let all: Set = ["flowboard", "kb-unanswered", "metrics"]
-    var (e, flow, kb, metrics) = fresh(); _ = e.tick(now: on(0))
-    check("没定日期的都在进行中", now(e) == all)
+    var (e, flow, kb, metrics) = fresh(on(0)); _ = e.tick(now: on(0))
+    check("新建的都定在当天", now(e) == all && e.state.items.allSatisfy { $0.due == due(0) && $0.monthDay == 24 && !e.isLate($0, on(0)) })
+    for id in [flow, kb, metrics] { e.setDue(id, nil, now: on(0)) }
+    _ = e.tick(now: on(3)); check("清掉日期的留在进行中，不会过期", now(e) == all && e.state.items.allSatisfy { !e.isLate($0, on(3)) })
+    (e, flow, kb, metrics) = fresh(on(0)); _ = e.tick(now: on(0))
     e.setDue(flow, due(0), now: on(0)); e.setDue(kb, due(-1), now: on(0)); e.setDue(metrics, due(1), now: on(0))
     check("定在今天的、过期没做的留下，定在明天的移走", now(e) == ["flowboard", "kb-unanswered"] && e.task(metrics) != nil && e.isAhead(e.task(metrics)!, on(0)))
     _ = e.tick(now: on(0, 600)); check("当天一直不回来", now(e) == ["flowboard", "kb-unanswered"])
     _ = e.tick(now: on(1)); check("到了那天自己回来", now(e) == all)
     e.putOff(metrics, at: on(1)); _ = e.tick(now: on(1, 5)); _ = e.tick(now: on(2))
-    check("你又挪到稍后做的，不再自己跑回来", e.item(metrics) == nil && e.task(metrics)?.due == due(1))
+    check("你又挪到稍后做的，不再自己跑回来，日期也清掉", e.item(metrics) == nil && e.task(metrics).map { $0.due == nil && $0.monthDay == nil } == true)
     e.setDue(metrics, due(2), now: on(2)); check("改成今天就回来", e.item(metrics) != nil)
 
-    (e, flow, kb, metrics) = fresh(); _ = e.tick(now: on(0))
+    (e, flow, kb, metrics) = fresh(on(0)); _ = e.tick(now: on(0))
     e.setDue(metrics, due(3), now: on(0)); e.setDue(kb, due(5), now: on(0))
     let back = try! JSONDecoder().decode(State.self, from: JSONEncoder().encode(e.state)); let f = Engine(state: back)
     _ = f.tick(now: on(4)); check("几天没开，过了日子的也会回来，没到的不回", now(f) == ["flowboard", "metrics"])
     e.setDue(kb, nil, now: on(0)); _ = e.tick(now: on(6)); check("清掉日期就是稍后做，不会自己进来", now(e) == ["flowboard", "metrics"] && e.task(kb)?.due == nil)
 
-    (e, flow, kb, metrics) = fresh(); _ = e.tick(now: on(0))
+    (e, flow, kb, metrics) = fresh(on(0)); _ = e.tick(now: on(0))
     e.play(kb, at: on(0)); e.setDue(kb, due(1), now: on(0, 5)); _ = e.tick(now: on(0, 6))
     check("正在专注的改到明天，这一轮照常", e.main?.id == kb && e.state.phase == .running)
     e.play(flow, at: on(0, 10)); _ = e.tick(now: on(0, 11))
@@ -553,7 +558,7 @@ scene("进行中只放今天要做的") {
     check("休息时不替你接着选明天的，但还能自己选", e.state.phase == .resting && e.state.nextID == nil && e.item(kb) != nil)
     e.setDue(flow, due(1), now: on(0, 49)); check("没在专注时改到明天，马上移走", e.item(flow) == nil)
 
-    (e, flow, kb, metrics) = fresh(); _ = e.tick(now: on(0))
+    (e, flow, kb, metrics) = fresh(on(0)); _ = e.tick(now: on(0))
     e.claim(dir: "/w/m", to: metrics); e.setDue(metrics, due(1), now: on(0)); e.play(kb, at: on(0))
     e.agentSaid(session: "m", agent: "claude", dir: "/w/m", at: on(0, 1))
     check("在它的对话里说话，就回来专注它，不会另建任务", e.main?.id == metrics && independent(e).isEmpty)
@@ -562,7 +567,7 @@ scene("进行中只放今天要做的") {
     let x = e.addSub(metrics, "整理清单")!; e.queue(metrics, x, dir: "/w/m", at: on(0, 5))
     check("明天的也能先派给 Agent，派了不算进行中", e.item(metrics) == nil && e.took(x, session: "n", agent: "claude", dir: "/w/m", at: on(0, 6)))
 
-    (e, flow, kb, metrics) = fresh(); _ = e.tick(now: on(0))
+    (e, flow, kb, metrics) = fresh(on(0)); _ = e.tick(now: on(0))
     e.claim(dir: "/w/k", to: kb); e.setRepeat(kb, .day, now: on(0))
     e.agentSaid(session: "k", agent: "claude", dir: "/w/k", at: on(0, 1)); e.agentStopped(session: "k", agent: "claude", dir: "/w/k", text: "好了", at: on(0, 2))
     e.removeItem(kb, at: on(0, 3)); let next = e.state.later.last!.id
@@ -576,13 +581,153 @@ scene("提醒") {
     e.setRemind(metrics, at(10)); e.addLater("回电话"); e.setRemind(e.state.later[0].id, at(12))
     check("没到点不提醒", e.takeReminders(at(9)).isEmpty)
     e.play(kb, at: at(9))
-    check("专注时到点只攒着", e.takeReminders(at(13)).isEmpty && e.heldReminders(at(13)) == 2)
-    _ = tick(e, 34)
-    check("到点后还没结束，也不打断", e.takeReminders(at(35)).isEmpty)
-    e.stop(at: at(36))
-    check("这一轮结束才一起给，稍后做的也提醒", e.takeReminders(at(36)).count == 2 && e.ringing.count == 2 && e.takeReminders(at(37)).isEmpty)
+    check("专注时到点也马上给，只给一次", e.isClockOn && e.takeReminders(at(10)).map(\.id) == [metrics] && e.takeReminders(at(11)).isEmpty)
+    check("稍后做的也提醒", e.takeReminders(at(12)).map(\.name) == ["回电话"])
+    _ = tick(e, 34); e.stop(at: at(36))
+    check("没点知道了就一直留着，这一轮结束也还在", e.ringing.count == 2 && e.takeReminders(at(37)).isEmpty)
     e.hush(metrics); check("点了知道了就收起", e.ringing.map(\.name) == ["回电话"])
     e.setRemind(metrics, at(50)); check("改了时间会再提醒", e.takeReminders(at(51)).map(\.id) == [metrics])
+}
+
+scene("按日子看") {
+    let day0 = Engine.dayDate("2026-12-28")! // 中午 12 点
+    func on(_ days: Int, _ hours: Double = 0) -> Date { Calendar.current.date(byAdding: .day, value: days, to: day0)!.addingTimeInterval(hours * 3600) }
+    func due(_ days: Int) -> String { Engine.day(on(days)) }
+    func list(_ e: Engine, _ now: Date) -> [String] { e.scheduled(now).map { "\($0.day.suffix(5)) \($0.item.name)" } }
+    let (e, flow, kb, metrics) = fresh(on(0)); _ = e.tick(now: on(0))
+    check("手上的都在今天", list(e, on(0)) == ["12-28 flowboard", "12-28 kb-unanswered", "12-28 metrics"])
+    for id in [flow, kb, metrics] { e.setDue(id, nil, now: on(0)) }
+    check("都没定日子，就是空的", e.scheduled(on(0)).isEmpty)
+    e.setDue(flow, due(0), now: on(0)); e.setDue(kb, due(-2), now: on(0)); e.setDue(metrics, due(3), now: on(0))
+    e.addLater("体检"); let exam = e.state.later.last!.id; e.setRemind(exam, on(3, -3))
+    e.addLater("想想明年"); e.addLater("订车票"); let ticket = e.state.later.last!.id; e.setDue(ticket, due(3), now: on(0)); e.setRemind(ticket, on(2))
+    check("过了日期的、今天的、以后的都在，只定了提醒的也在；同一天里那天有提醒的在前", list(e, on(0)) == ["12-26 kb-unanswered", "12-28 flowboard", "12-31 体检", "12-31 metrics", "12-31 订车票"], "\(list(e, on(0)))")
+    check("只定了提醒的，过了那天就不列；定了日期的一直列着", !list(e, on(4)).contains { $0.hasSuffix("体检") } && list(e, on(4)).count == 4)
+
+    e.setRemind(metrics, on(3, 2)); e.move(metrics, to: due(5), now: on(0))
+    check("挪日期，同一天的提醒跟着挪，几点不变", e.task(metrics)?.due == due(5) && e.task(metrics)?.remind == on(5, 2) && e.task(metrics)?.reminded == 0)
+    e.move(ticket, to: due(5), now: on(0)); check("提醒不在同一天的不动", e.task(ticket)?.due == due(5) && e.task(ticket)?.remind == on(2))
+    e.move(exam, to: due(4), now: on(0)); check("只定了提醒的，挪提醒，不替它定日期", e.task(exam)?.due == nil && e.task(exam)?.remind == on(4, -3))
+    _ = e.takeReminders(on(5, 2)); e.move(metrics, to: due(7), now: on(5, 3))
+    check("响过的挪到以后，到时候再响", !e.ringing.contains { $0.id == metrics } && e.takeReminders(on(7, 2)).map(\.id) == [metrics])
+    e.setRemind(metrics, on(7, -4)); e.move(metrics, to: due(0), now: on(0))
+    check("挪到今天、钟点已经过了，不补响", e.task(metrics)?.remind == on(0, -4) && e.takeReminders(on(0)).isEmpty && e.item(metrics) != nil)
+
+    e.setRepeat(kb, .week, now: on(0)); var before = e.task(kb)!
+    e.move(kb, to: due(2), now: on(0)); check("过了日期的挪到以后，离开进行中，重复还在", e.item(kb) == nil && e.task(kb)?.repeats == .week)
+    e.unmove(before, active: true, now: on(0)); before.placedAt = e.task(kb)!.placedAt // 什么时候放的要记新的，多台设备靠它对齐
+    check("撤销：回到进行中，其余和原来一样", e.item(kb) == before)
+    e.putOff(kb, at: on(0)); let later = e.task(kb)!
+    e.move(kb, to: due(2), now: on(0)); e.unmove(later, active: false, now: on(0))
+    check("原来在稍后做的，撤销后还在稍后做", e.item(kb) == nil && e.task(kb)?.due == due(-2))
+    let one = e.task(exam)!; e.move(exam, to: due(6), now: on(0)); e.unmove(one, active: false, now: on(0))
+    check("只定了提醒的也能撤销", e.task(exam)?.remind == on(4, -3) && e.task(exam)?.due == nil && e.item(exam) == nil)
+}
+
+scene("默认当天做，做不完就过了日期") {
+    let day0 = Engine.dayDate("2026-12-28")!
+    func on(_ days: Int, _ hours: Double = 0) -> Date { Calendar.current.date(byAdding: .day, value: days, to: day0)!.addingTimeInterval(hours * 3600) }
+    func due(_ days: Int) -> String { Engine.day(on(days)) }
+    let e = Engine(); _ = e.tick(now: on(0))
+    let a = e.addItem("写周报", at: on(0))!; e.addLater("想想明年", at: on(0)); let b = e.state.later[0].id
+    e.agentSaid(session: "s", agent: "claude", dir: "/w/misc", at: on(0, 1)); let c = e.owner(session: "s", dir: "")!
+    e.stop(at: on(0, 2)); _ = e.tick(now: on(0, 11.9))
+    check("自己写的、对话新建的都是当天；稍后做的不定", e.task(a)?.due == due(0) && e.task(c)?.due == due(0) && e.task(b)?.due == nil)
+    check("当天不算过期", !e.isLate(e.task(a)!, on(0, 11.9)))
+    _ = e.tick(now: on(0, 12.1))
+    check("过了零点还没做完，就过了日期，仍在进行中", e.isLate(e.task(a)!, on(0, 12.1)) && e.item(a) != nil && e.planDay(e.task(a)!, on(1)) == due(0))
+    e.bringIn(b, at: on(1)); check("稍后做的拿到手上，也是当天", e.item(b)?.due == due(1))
+    e.putOff(b, at: on(1)); check("又放回稍后做，日期清掉，不会过期", e.task(b)?.due == nil && !e.scheduled(on(3)).contains { $0.item.id == b })
+    e.setRepeat(a, .week, now: on(1)); e.putOff(a, at: on(1)); check("重复的放到稍后做，日期和重复都留着", e.task(a)?.due == due(0) && e.task(a)?.repeats == .week)
+    let d = e.addItem("核对账单", at: on(1))!; e.removeItem(d, at: on(1, 1)); e.reopen(d, at: on(1, 2))
+    check("当天放回来，日期不变", e.item(d)?.due == due(1))
+    e.removeItem(d, at: on(1, 3)); e.reopen(d, at: on(3)); check("隔几天又拿回来，算今天的", e.item(d)?.due == due(3) && !e.isLate(e.item(d)!, on(3)))
+    e.addLater("寄快递", at: on(3)); let f = e.state.later.last!.id; e.play(f, at: on(3)); check("点专注力图标直接开始，也是当天", e.main?.id == f && e.main?.due == due(3))
+
+    var old = try! JSONSerialization.jsonObject(with: JSONEncoder().encode({ let o = Engine(); for n in ["甲", "乙"] { o.setDue(o.addItem(n, at: on(0))!, nil) }; o.addLater("丙", at: on(0)); return o.state }())) as! [String: Any]
+    old["dated"] = nil
+    let up = Engine(state: try! JSONDecoder().decode(State.self, from: JSONSerialization.data(withJSONObject: old))); _ = up.tick(now: on(5))
+    check("以前没带日期的，升级后手上的补成当天，稍后做的不动", up.state.items.map(\.due) == [due(5), due(5)] && up.state.later.map(\.due) == [nil])
+    up.setDue(up.state.items[0].id, nil, now: on(5)); let again = Engine(state: try! JSONDecoder().decode(State.self, from: JSONEncoder().encode(up.state))); _ = again.tick(now: on(6))
+    check("只补一次，之后自己清掉的不再补", again.state.items.map(\.due) == [nil, due(5)])
+}
+
+scene("截止日期") {
+    let day0 = Engine.dayDate("2026-12-28")!
+    func on(_ days: Int, _ hours: Double = 0) -> Date { Calendar.current.date(byAdding: .day, value: days, to: day0)!.addingTimeInterval(hours * 3600) }
+    func due(_ days: Int) -> String { Engine.day(on(days)) }
+    let (e, flow, kb, metrics) = fresh(on(0)); _ = e.tick(now: on(0))
+    e.setDeadline(kb, due(3), now: on(0))
+    check("今天开始，做到截止那天，中间每天都算当天的", (0...3).allSatisfy { e.planDay(e.task(kb)!, on($0)) == due($0) && !e.isLate(e.task(kb)!, on($0)) } && e.task(kb)?.due == due(0))
+    _ = e.tick(now: on(2)); check("这几天一直在进行中", e.item(kb) != nil)
+    check("过了截止日期才算过期，按截止那天列", e.isLate(e.task(kb)!, on(4)) && e.planDay(e.task(kb)!, on(4)) == due(3))
+    check("没定截止日期的，第二天就过期", e.isLate(e.task(flow)!, on(1)))
+    e.setDeadline(flow, due(4), now: on(1)); check("过了日期的，补一个截止日期就不算过期，从哪天开始不变", !e.isLate(e.task(flow)!, on(1)) && e.task(flow)?.due == due(0) && e.planDay(e.task(flow)!, on(1)) == due(1))
+
+    e.setRemind(kb, on(1, 3)); let before = e.task(kb)!
+    e.move(kb, to: due(2), now: on(1))
+    check("挪到以后：从那天开始，截止日期不动，当天的提醒跟着挪，先离开进行中", e.task(kb)?.due == due(2) && e.task(kb)?.deadline == due(3) && e.task(kb)?.remind == on(2, 3) && e.item(kb) == nil)
+    e.unmove(before, active: true, now: on(1)); check("撤销：开始那天、截止日期、提醒都回去", e.item(kb).map { [$0.due, $0.deadline] == [due(0), due(3)] && $0.remind == on(1, 3) } == true)
+    e.move(kb, to: due(3), now: on(1)); check("正好挪到截止那天，还在", e.task(kb)?.deadline == due(3))
+    e.move(kb, to: due(6), now: on(1)); check("挪到截止日期以后，原来的作废", e.task(kb)?.due == due(6) && e.task(kb)?.deadline == nil)
+    e.unmove(before, active: true, now: on(1)); check("撤销，截止日期也回来", e.task(kb)?.deadline == due(3))
+
+    e.setDeadline(metrics, due(-1), now: on(0)); check("截止日期不会早于开始那天", e.task(metrics)?.deadline == due(0))
+    e.setDue(metrics, nil, now: on(0)); check("清掉日期，截止日期也清掉", e.task(metrics)?.deadline == nil)
+    e.setDeadline(metrics, due(5), now: on(1)); check("没定日期就定截止，从今天开始", e.task(metrics)?.due == due(1) && e.task(metrics)?.deadline == due(5))
+    e.putOff(metrics, at: on(1)); check("放到稍后做，截止日期留着，到时候照样算过期", e.item(metrics) == nil && e.task(metrics)?.deadline == due(5) && e.isLate(e.task(metrics)!, on(6)))
+
+    let w = e.addItem("写月报", at: on(1))!; e.setRepeat(w, .week, now: on(1)); e.setDeadline(w, due(3), now: on(1)); e.removeItem(w, at: on(2))
+    check("重复的，下一次的截止日期隔得一样远", e.state.later.last.map { [$0.due, $0.deadline] == [due(8), due(10)] } == true)
+    let back = try! JSONDecoder().decode(State.self, from: JSONEncoder().encode(e.state)); check("存盘再读回来还在", back == e.state)
+}
+
+scene("归错了能撤销") {
+    /// 不管先后，只看内容。归过去的那一刻结过一次账，所以专注记录按任务合起来比
+    func same(_ a: State, _ b: State) -> Bool {
+        func sums(_ s: State) -> [String: Double] { s.focuses.reduce(into: [:]) { $0["\($1.item!) \($1.sub?.uuidString ?? "-")", default: 0] += $1.seconds } }
+        return a.items == b.items && a.later == b.later && a.sessionItem == b.sessionItem && a.sessionSub == b.sessionSub && a.hands == b.hands
+            && [a.mainID, a.mainSubID, a.nextID, a.nextSubID, a.tailID] == [b.mainID, b.mainSubID, b.nextID, b.nextSubID, b.tailID]
+            && Set(a.mainsThisClock) == Set(b.mainsThisClock) && sums(a) == sums(b)
+    }
+    let (e, flow, kb, metrics) = fresh(at(-1))
+    e.setNote(kb, "写到第二节"); e.setNote(flow, "差验收"); e.setDeadline(kb, Engine.day(at(3 * 1440)), now: t0); e.setRemind(kb, at(500))
+    let one = e.addSub(kb, "查资料")!; let two = e.addSub(kb, "写初稿")!; e.claim(dir: "/w/kb", to: kb)
+    e.agentSaid(session: "a", agent: "claude", dir: "/w/kb", at: at(0)); _ = e.hand(kb, two, to: "claude", at: at(1))
+    e.play(kb, sub: one, at: at(4)); e.play(metrics, at: at(9)); e.play(kb, at: at(12))
+    let before = e.state
+    let t = e.tuck(kb, under: flow, at: at(15))!
+    check("归过去了", e.task(kb) == nil && e.main?.id == flow && e.item(flow)?.subs.map(\.name) == ["kb-unanswered", "查资料", "写初稿"])
+    var plain = before; plain.items = before.items; e.untuck(t)
+    var now = e.state; now.focuses.removeAll { $0.start == at(12) } // 归过去那一刻结的那段，撤销前没有
+    check("撤销：日期、提醒、备注、子任务、对话、派出去的都回去，还专注着它", same(now, plain))
+    e.stop(at: at(20)); check("这一段时间全算它的，一分钟没少", Int(e.ownToms(e.task(kb)!).reduce(0) { $0 + $1.seconds } / 60) == 4 + 8 && e.ownToms(e.task(flow)!).isEmpty && e.focusToday(at(20)) == 20 * 60)
+
+    let u = e.tuck(kb, under: flow, at: at(21))!; e.setNote(flow, "改过了"); e.setSub(flow, one, done: true, at: at(22)); e.play(flow, sub: two, at: at(23))
+    e.agentSaid(session: "a", agent: "claude", dir: "/w/kb", at: at(24)); e.untuck(u)
+    check("归过去以后又动过的，跟着它回来；那边自己改的留着", e.main?.id == kb && e.task(kb)?.subs.map(\.done) == [true, false] && e.task(flow)?.note == "改过了" && e.task(flow)?.subs.isEmpty == true && e.owner(session: "a", dir: "/w/kb") == kb)
+    e.stop(at: at(40))
+
+    e.addLater("想想明年"); e.addLater("年会节目"); let (l1, l2) = (e.state.later[0].id, e.state.later[1].id)
+    let quiet = e.state, v = e.tuck(l2, under: l1, at: at(41))!; e.untuck(v); check("都在稍后做的，撤销后还在稍后做", same(e.state, quiet))
+    let x = e.tuck(metrics, under: l1, at: at(42))!; check("手上的归到稍后做的下面，那个也拿到手上", e.item(l1)?.due == Engine.day(at(42)))
+    e.untuck(x); check("撤销：它回稍后做，日期也没了", same(e.state, quiet), "\(e.state.later.map(\.name)) \(e.state.items.map(\.name))")
+    e.agentSaid(session: "z", agent: "claude", dir: "/w/new", at: at(50)); let z = e.main!.id; e.stop(at: at(51)); let dirs = e.state
+    let y = e.tuck(z, under: flow, withDirs: true, at: at(52))!; check("连目录一起归的", e.task(flow)?.dirs == ["/w/new"]); e.untuck(y); check("撤销：目录也不归它了", same(e.state, dirs))
+    e.tuck(kb, under: flow, at: at(60)); e.agentSaid(session: "a", agent: "claude", dir: "/w/kb", at: at(61)); e.agentStopped(session: "a", agent: "claude", dir: "/w/kb", text: "好了", at: at(63)); e.stop(at: at(70))
+    let kept = e.focusToday(at(70)), mine = Int(e.toms(e.task(flow)!, now: at(70)).reduce(0) { $0 + $1.seconds }); let raw = try! JSONEncoder().encode(e.state)
+    let later = Engine(state: try! JSONDecoder().decode(State.self, from: raw)); later.standAlone(kb, from: flow, at: at(600))
+    let was = dirs.items.first { $0.id == kb }!, out = later.item(kb)
+    check("过了很久、重开过应用，还能收回：日期、截止、备注、目录、自己的子任务都照原样", out.map { [$0.due, $0.deadline] == [was.due, was.deadline] && $0.note == was.note && $0.dirs == was.dirs && $0.subs.map(\.id) == was.subs.map(\.id) } == true && later.task(flow)?.subs.isEmpty == true && later.task(flow)?.note == "改过了", "\(String(describing: later.task(flow)?.note))")
+    check("对话跟着走，还是等你处理", later.owner(session: "a", dir: "/w/kb") == kb && later.status(kb) == .waiting(since: at(63), text: "好了") && later.talks(of: flow).isEmpty)
+    check("时间也跟着走，总数不变", Int(later.toms(out!, now: at(600)).reduce(0) { $0 + $1.seconds }) == mine && later.toms(later.task(flow)!, now: at(600)).isEmpty && later.focusToday(at(70)) == kept, "\(mine)")
+    check("归在别处时已经过点的提醒，不补响", out?.remind == at(500) && later.takeReminders(at(601)).isEmpty)
+    let live = Engine(state: try! JSONDecoder().decode(State.self, from: raw)); live.play(flow, sub: kb, at: at(80)); let end = live.state.end; live.standAlone(kb, from: flow, at: at(85))
+    check("正专注着它时收回，计时不断", live.main?.id == kb && live.mainSub == nil && live.state.end == end && live.state.phase == .running); live.stop(at: at(90)); check("这一段算它的", live.focusToday(at(90)) == kept + 600 && live.toms(live.task(flow)!, now: at(90)).isEmpty)
+    e.standAlone(kb, from: flow, at: at(71)); let h1 = e.addSub(metrics, "手写的")!, h2 = e.addSub(metrics, "做完的")!; e.setSub(metrics, h2, done: true, at: at(71)); e.standAlone(h1, from: metrics, at: at(72)); e.standAlone(h2, from: metrics, at: at(72))
+    check("自己写的子任务也能单独算，定在当天；做完的不动", e.item(h1)?.due == Engine.day(at(72)) && e.item(metrics)?.subs.map(\.id) == [h2])
+    e.deleteTask(h1); e.tuck(l2, under: flow, at: at(73)); e.standAlone(l2, from: flow, at: at(74)); check("原来在稍后做的，收回还在稍后做，不带日期", e.state.later.contains { $0.id == l2 && $0.due == nil })
+    let g = e.tuck(z, under: flow, at: at(75))!; e.removeItem(flow, at: at(76)); let gone = e.state; e.untuck(g); check("那边已经做完了，就不撤", e.state == gone)
 }
 
 scene("交给 Agent") {

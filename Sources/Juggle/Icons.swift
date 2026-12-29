@@ -81,6 +81,43 @@ private struct IconLook: ButtonStyle {
     }
 }
 
+/// 标题旁边的几选一
+struct Segments<T: Hashable>: View {
+    let all: [T]
+    let on: T
+    let title: (T) -> String
+    let tag: String
+    var pick: (T) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(all, id: \.self) { x in
+                Button { pick(x) } label: {
+                    Text(title(x)).fontWeight(on == x ? .semibold : .regular).fixedSize()
+                        .padding(.horizontal, 12).padding(.vertical, 4)
+                        .background { if on == x { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Look.segment).shadow(color: .black.opacity(0.12), radius: 1.5, y: 1) } }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(on == x ? .isSelected : []).probe(tag + "\(x)")
+            }
+        }
+        .padding(2).inset(Look.chip)
+    }
+}
+
+/// 往前、往后翻一页
+struct StepButton: View {
+    let icon: String
+    let hint: String
+    let off: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Image(systemName: icon).font(.system(size: 11, weight: .semibold)).frame(width: 26, height: 26).inset(Look.chip).contentShape(Rectangle()) }
+            .buttonStyle(.plain).disabled(off).opacity(off ? 0.35 : 1).help(hint).accessibilityLabel(hint)
+    }
+}
+
 struct Says: ViewModifier {
     let hint: String
     let say: Binding<String?>?

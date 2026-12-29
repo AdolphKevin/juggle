@@ -12,10 +12,11 @@ struct DetailRequest: Equatable {
 extension AppModel {
     func request(_ item: Item, _ action: DetailRequest.Action) {
         guard let current = engine.task(item.id) else { return }
-        let inWaiting = section == .wait && TaskState(model: self, item: current).waiting != nil
-        if !inWaiting {
+        let here = section == .wait && TaskState(model: self, item: current).waiting != nil || section == .plan && engine.planDay(current, now) != nil
+        if !here {
             section = engine.item(item.id) != nil ? .now : engine.isAhead(current, now) ? .plan : .later
         }
+        if section == .plan { schedule.kind = .list } // 日历旁边没有详情
         detailRequest = DetailRequest(id: item.id, action: action)
         showTasks()
     }
@@ -58,6 +59,7 @@ struct TaskMenu: View {
             moveChats(current)
             Divider()
             Menu(L("日期")) { DateChoices(model: model, item: current, stay: stay) }
+            Menu(L("截止日期")) { DeadlineChoices(model: model, item: current, stay: stay) }
             Menu(L("提醒")) { ReminderChoices(model: model, item: current) }
             Menu(L("重复")) { RepeatChoices(model: model, item: current, stay: stay).pickerStyle(.inline) }
             Divider()
@@ -142,7 +144,7 @@ struct TuckChoices: View {
     private func choices(_ others: [Item], withDirs: Bool) -> some View {
         ForEach(others) { target in
             Button(target.name) {
-                withAnimation(.snappy) { model.act { $0.tuck(item.id, under: target.id, withDirs: withDirs) } }
+                model.tuck(item.id, under: target.id, withDirs: withDirs)
             }
         }
     }

@@ -48,6 +48,8 @@ public struct Knock: Codable, Equatable {
               let dir = projectDir ?? d["cwd"] as? String, !dir.isEmpty else { return nil }
         // 有些工具把子任务也报在同一个事件里
         if let depth = d["delegation_depth"] as? Int, depth > 0 { return nil }
+        // 明说没有对话记录的，是工具自己在后台开的，像 Codex 桌面应用想推荐时。没提这一项的照常算
+        if d["transcript_path"] is NSNull { return nil }
         let prompt = (d["prompt"] as? String)?.trimmed ?? ""
         if kind == .said, Self.machineMade.contains(where: prompt.hasPrefix) { kind = .resumed }
         let reply = d["last_assistant_message"] as? String ?? d["prompt_response"] as? String ?? ""

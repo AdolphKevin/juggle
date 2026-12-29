@@ -14,6 +14,12 @@ enum SelfTest {
 
     nonisolated static func start(_ d: AppDelegate) {
         setbuf(stdout, nil)
+        UserDefaults.standard.register(defaults: ["NSApplicationCrashOnExceptions": true]) // 不然异常被系统吞掉，这边一直等到超时
+        typealias Pre = @convention(c) (AnyObject) -> AnyObject
+        typealias SetPre = @convention(c) (Pre) -> Pre?
+        if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_setExceptionPreprocessor") {
+            _ = unsafeBitCast(sym, to: SetPre.self)({ x in if let e = x as? NSException { print("  异常：", e.name.rawValue, e.reason ?? "") }; return x })
+        }
         // 自检自己崩了就记一次失败退出，不弹系统的崩溃窗口，免得让人以为是正在用的那份
         for s in [SIGTRAP, SIGILL, SIGABRT, SIGSEGV, SIGBUS] {
             signal(s) { _ in
@@ -52,6 +58,10 @@ enum SelfTest {
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "reportnew" { // 只截图：刚用几天的样子
                 d.openTasks(); await pause(0.5); await tap("stat.focus", d.tasksWindow!); shot(d.tasksWindow!, "70-new-day")
                 for x in ["week", "month"] { await tap("report." + x, d.tasksWindow!); shot(d.tasksWindow!, "70-new-" + x) }
+            } else if ProcessInfo.processInfo.environment["JG_PART"] == "plan" {
+                await plan(d)
+            } else if ProcessInfo.processInfo.environment["JG_PART"] == "tuck" {
+                await tuck(d)
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "langs" {
                 await langs(d)
             } else if ProcessInfo.processInfo.environment["JG_PART"] == "update" {
@@ -285,8 +295,24 @@ enum SelfTest {
         let kept = try? Data(contentsOf: home.appendingPathComponent("state-before-sync.json")), now = try? Data(contentsOf: home.appendingPathComponent("state.json"))
         check("升级前的原样留了一份，新的已经换了格式", kept.map(State.isOld) == true && now.map(State.isOld) == false)
         check("几轮没看照旧", m.state.items.map(m.engine.unseen) == [1, 0, 3], "\(m.state.items.map(m.engine.unseen))")
+        print("提醒到点，正在专注")
+        let metrics = m.state.items.first { $0.name == "metrics" }!.id, focusing = m.engine.main?.name
+        m.act { $0.setRemind(metrics, Date().addingTimeInterval(0.5)) }
+        check("没到点什么也没有", !d.remindPanel.isVisible && !bar().contains("有提醒"), bar())
+        let rang = await wait(3) { d.remindPanel.isVisible }
+        check("到点就在菜单栏下面弹出来，响一声，不抢键盘", rang && m.state.phase == .running && Chime.playing?.isPlaying == true && onScreen(d.remindPanel).hasPrefix("在屏幕上") && !d.remindPanel.isKeyWindow, onScreen(d.remindPanel))
+        check("菜单栏上也写着，专注没被打断", bar().hasSuffix(" · 有提醒") && m.engine.main?.name == focusing, bar())
+        await pause(0.4); shot(d.remindPanel, "17-remind")
+        d.showClock(auto: true); await pause(0.3)
+        check("开着小窗时让开，小窗里有同一条", !d.remindPanel.isVisible && Probe.frame("pop.hush.metrics") != nil)
+        d.hideClock(); await pause(0.2)
+        check("没点知道了，关掉小窗又回来", d.remindPanel.isVisible)
+        await tap("remind.hush.metrics", d.remindPanel); await pause(0.2)
+        check("点知道了就收起，菜单栏上的字也去掉", !d.remindPanel.isVisible && m.engine.ringing.isEmpty && !bar().contains("有提醒"), bar())
+        Chime.playing?.stop()
+
         print("真的走到时间到")
-        check("先在专注，没有声音", m.state.phase == .running && Chime.playing == nil && !d.clockPanel.isVisible)
+        check("先在专注，没有声音", m.state.phase == .running && Chime.playing?.isPlaying != true && !d.clockPanel.isVisible)
         let ended = await wait(12) { m.state.phase == .overtime }
         await pause(0.3)
         check("时间到：不替你停下", ended && bar().hasPrefix("时间到 +00:0") && bar().hasSuffix("  kb-unanswered"), bar())
@@ -470,7 +496,7 @@ enum SelfTest {
         await tap("section.later", w)
         check("空的分类也铺满，说明为什么空", abs(gap()) < 1 && Probe.frame("empty") != nil && Probe.frame("newTask") != nil, "\(gap())")
         await tap("section.plan", w)
-        check("独立任务没有日期，不在已安排里，中间铺满", abs(gap()) < 1 && Probe.frame("empty") != nil && m.engine.main?.name == "postcard", "\(gap())")
+        check("独立任务定在当天，也在已安排里，有详情", abs(gap() - 348) < 1 && Probe.frame("card.postcard") != nil && m.engine.main?.name == "postcard" && m.engine.main?.due == Engine.day(Date()), "\(gap())")
         await tap("section.now", w)
         await knock("Stop", "t1", "/w/postcard", "好了", log: log.path)
         try! Data((#"{"type":"user"}"# + "\n" + #"{"type":"ai-title","aiTitle":"postcard 首页改成两栏的方案与风险评估","sessionId":"t1"}"# + "\n").utf8).write(to: log)
@@ -478,6 +504,12 @@ enum SelfTest {
         check("Agent 起好标题后，任务名自己换上，10 字以内", bar().hasSuffix("  postcard 首页改成两栏"), bar())
         shot(d.clockPanel, "15-titled")
         let first = m.engine.main!.id
+        let before = m.state
+        await knock("UserPromptSubmit", "bg", "/", agent: "codex", unsaved: true); await knock("Stop", "bg", "/", "{}", agent: "codex", unsaved: true)
+        check("Codex 桌面应用在后台自己开的对话，不建任务，专注也不换", m.state.talks == before.talks && m.engine.open.map(\.id) == before.items.map(\.id) + before.later.map(\.id) && m.engine.main?.id == first)
+        await knock("UserPromptSubmit", "cx", "/w/postcard", log: log.path, agent: "codex")
+        check("你在 Codex 里开的，照常算", m.engine.main?.titleFrom == "cx")
+        m.act { let cx = $0.state.mainID!; $0.play(first, at: Date()); $0.deleteTask(cx) }
         await knock("UserPromptSubmit", "t2", "/w/postcard")
         let again = m.engine.main!
         check("同一个目录里再开一个对话，又是一个新任务，专注换过去", again.id != first && again.dirs.isEmpty && again.titleFrom == "t2" && again.name == "postcard" && bar().contains("  postcard") && Probe.frame("play.postcard") != nil && m.engine.item(first) != nil, "\(m.state.items.map(\.name)) \(bar())")
@@ -730,16 +762,11 @@ enum SelfTest {
         check("在选的目录里打开，带上单独的 worktree 和交代的话", args.hasPrefix(repo + "\n--worktree\njuggle-") && args.contains("\n--\n请完成这个子任务：补一张关系图"), args)
         check("不抢当前专注，等着打开的那份用完就删", m.engine.main?.name == main && (try? FileManager.default.contentsOfDirectory(atPath: home + "/launch")) == [])
 
-        print("日期和提醒")
-        m.act { $0.setRepeat(metrics().id, .week); $0.setRemind(metrics().id, Date().addingTimeInterval(-1)) }; await pause(1.6)
-        check("专注时到点：不弹窗，菜单栏带一句", !d.clockPanel.isVisible && bar().hasSuffix(" · 有提醒"), bar())
+        print("日期和重复")
+        m.act { $0.setRepeat(metrics().id, .week); $0.setRemind(metrics().id, Date().addingTimeInterval(3600)) }; await pause(0.4)
         shot(w, "33-panel-plan")
         await tap("section.now", w); shot(w, "34-panel-now")
-        await tap("dock.stop", w); _ = await until(3) { d.clockPanel.isVisible }
-        check("这一轮结束才弹出来", d.clockPanel.isVisible && m.engine.ringing.map(\.name) == ["metrics"])
-        await pause(0.4); shot(d.clockPanel, "35-remind")
-        await tap("pop.hush.metrics", d.clockPanel)
-        check("点知道了就收起", m.engine.ringing.isEmpty)
+        await tap("dock.stop", w)
         await tap("check.metrics", w)
         let next = m.state.later.first { $0.name == "metrics" }
         check("完成后排好下一周的，子任务从头来", next?.due == Engine.day(Calendar.current.date(byAdding: .day, value: 7, to: Date())!) && next?.subs.count == 3 && next?.subs.contains { $0.done } == false, "\(String(describing: next?.due))")
@@ -839,6 +866,7 @@ enum SelfTest {
             e.suggest(it("Website").subs[0].id, "Add a legend", agent: "claude")
             e.setRepeat(it("Website").id, .week); e.setRemind(it("Website").id, Date().addingTimeInterval(7200))
             e.setDue(it("Read paper").id, Engine.day(Calendar.current.date(byAdding: .day, value: 3, to: Date())!)); e.addLater("Renew passport")
+            e.setDeadline(it("Hiring").id, Engine.day(Calendar.current.date(byAdding: .day, value: 9, to: Date())!)); e.setDeadline(it("Login error").id, Engine.day(Calendar.current.date(byAdding: .day, value: 1, to: Date())!))
         }
         await knock("UserPromptSubmit", "old", "/w/playground")
         for _ in 0..<50 where m.engine.main?.name != "playground" { await pause(0.1) } // 几份同时跑时，消息会晚到
@@ -866,6 +894,8 @@ enum SelfTest {
             }
             w.setContentSize(NSSize(width: 1080, height: 748)); w.orderFrontRegardless(); await pause(0.3)
             for x in ["now", "plan", "later", "done"] { await tap("section." + x, w); page(w, x) }
+            await tap("section.plan", w); await tap("plan.calendar", w); await tap("plan.next", w); page(w, "plan-calendar")
+            await tap("plan.home", w); await tap("plan.list", w)
             await tap("section.now", w)
             w.setContentSize(NSSize(width: 1080, height: 1040)); await pause(0.3)
             let focused = m.state.mainID! // 右边默认是当前专注的，换过去看它
@@ -880,7 +910,9 @@ enum SelfTest {
             m.report = ReportPage()
             w.setContentSize(NSSize(width: lang.isCompact ? 940 : 960, height: 668)); await pause(0.3); await tap("section.now", w)
             page(w, "small")
-            await tap("section.report", w); await tap("report.week", w); await tap("report.back", w); page(w, "small-report"); m.report = ReportPage(); await tap("section.now", w)
+            await tap("section.report", w); await tap("report.week", w); await tap("report.back", w); page(w, "small-report"); m.report = ReportPage()
+            await tap("section.plan", w); page(w, "small-plan"); await tap("plan.calendar", w); await tap("plan.next", w); page(w, "small-plan-calendar"); m.schedule = SchedulePage(); await tap("section.now", w)
+            w.setContentSize(NSSize(width: 960, height: 760)) // 最小的窗口里它在底下，要滚才看得到
             await pause(0.4); await tap("hand.Fix totals", w)
             for _ in 0..<30 where w.attachedSheet == nil { await pause(0.1) }
             await pause(0.4)
@@ -948,15 +980,15 @@ enum SelfTest {
     }
 
     /// 像 Agent 那样执行 hook 命令
-    static func knock(_ event: String, _ session: String, _ dir: String, _ reply: String? = nil, log: String? = nil) async {
+    static func knock(_ event: String, _ session: String, _ dir: String, _ reply: String? = nil, log: String? = nil, agent: String = "claude", unsaved: Bool = false) async {
         let p = Process(), sent = Date()
         p.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["JG_TOOL"]!)
-        p.arguments = ["hook", "claude"]
+        p.arguments = ["hook", agent]
         let pipe = Pipe()
         p.standardInput = pipe
         var body: [String: Any] = ["hook_event_name": event, "session_id": session, "cwd": dir, "prompt": "继续"]
         body["last_assistant_message"] = reply
-        body["transcript_path"] = log
+        body["transcript_path"] = unsaved ? NSNull() : log
         try! p.run()
         pipe.fileHandleForWriting.write(try! JSONSerialization.data(withJSONObject: body))
         try! pipe.fileHandleForWriting.close()
@@ -1095,6 +1127,253 @@ enum SelfTest {
         w.close()
     }
 
+    /// 已安排：列表、日历、拖着改日期
+    static func plan(_ d: AppDelegate) async {
+        let m = d.model, cal = Calendar.current
+        func on(_ n: Int, _ h: Int = 0, _ min: Int = 0) -> Date { cal.date(bySettingHour: h, minute: min, second: 0, of: cal.date(byAdding: .day, value: n, to: Date())!)! }
+        func k(_ n: Int) -> String { Engine.day(on(n, 12)) }
+        func it(_ n: String) -> Item? { m.engine.open.first { $0.name == n } }
+        func shows(_ n: String) -> Bool { Probe.frame(n) != nil }
+        /// a 整个在 b 里面
+        func within(_ a: String, _ b: String) -> Bool { Probe.frame(a).flatMap { x in Probe.frame(b).map { $0.insetBy(dx: -1, dy: -1).contains(x) } } ?? false }
+        let monday = -((cal.component(.weekday, from: Date()) + 5) % 7), busy = monday + 17 // 日历第三行，和下面别的日子不会撞上
+        d.openTasks(); await pause(0.5)
+        guard let w = d.tasksWindow else { check("打开任务面板", false); return }
+        w.setContentSize(NSSize(width: 1080, height: 900)); await pause(0.2)
+        func gap() -> CGFloat { w.contentView!.bounds.width - (Probe.frame("middle")?.maxX ?? 0) }
+        func pop() -> NSWindow? { w.childWindows?.first { $0.isVisible && $0.className.contains("Popover") } }
+
+        print("已安排：列表")
+        await tap("section.plan", w)
+        let e = m.engine, hand = m.state.items.map(\.name)
+        check("手上的都定在今天，也在已安排里", hand.count == 3 && hand.allSatisfy { it($0)?.due == k(0) && within("card." + $0, "day." + k(0)) } && !shows("plan.late"))
+        for x in m.state.items { e.setDue(x.id, nil) }
+        m.act { _ in }; await pause(0.4)
+        check("一个都没定日子：说明什么会出现在这里，不占右边", shows("empty") && shows("newTask") && abs(gap()) < 1 && m.state.items.count == 3, "\(gap())")
+        func add(_ n: String, _ day: Int?, _ at: Date? = nil) { let id = e.addItem(n)!; e.setDue(id, day.map(k)); if let at { e.setRemind(id, at) } }
+        add("回复供应商报价", -2); add("给客户回电话", 0, on(0, 23, 58)); add("交年终总结", 1, on(1, 10)); add("季度复盘", 18); add("体检", nil, on(9, 8, 30))
+        for n in ["登录页报错", "用户访谈提纲", "核对发版清单", "更新监控告警", "写测试计划"] { add(n, busy) }
+        add("招聘面试", busy, on(busy, 14))
+        let id = e.state.items.first { $0.name == "给客户回电话" }!.id; e.addSub(id, "先看合同"); e.addSub(id, "约时间")
+        m.act { _ in }
+        await pause(0.4); shot(w, "90-plan-list")
+        check("过了日期的在最上面", within("card.回复供应商报价", "plan.late") && Probe.frame("plan.late")!.minY > Probe.frame("day." + k(0))!.maxY)
+        let listed = Set(m.engine.scheduled(m.now).map(\.day)).filter { $0 >= k(0) }.sorted()
+        check("只列有任务的日子，从早到晚往下排", listed.count == 5 && zip(listed, listed.dropFirst()).allSatisfy { a, b in Probe.frame("day." + a).flatMap { x in Probe.frame("day." + b).map { x.minY > $0.maxY } } ?? false })
+        check("空着的日子不列", (-1...20).allSatisfy { shows("day." + k($0)) == listed.contains(k($0)) })
+        check("今天的在今天下面，同时也在进行中", within("card.给客户回电话", "day." + k(0)) && m.engine.item(it("给客户回电话")!.id) != nil)
+        check("只定了提醒的，列在提醒那天", within("card.体检", "day." + k(9)) && it("体检")?.due == nil)
+        check("没定日子的不在", !shows("card.flowboard") && m.state.items.contains { $0.name == "flowboard" })
+        check("右边有详情", abs(gap() - 348) < 1, "\(gap())")
+
+        print("已安排：在某天写新任务")
+        await tap("newTask", w); type("买车票", w); enter(w); await pause(0.4)
+        check("顶上写一个，就是今天的，右边就是它", it("买车票")?.due == k(0) && within("card.买车票", "day." + k(0)) && shows("head.check.买车票"), "\(String(describing: it("买车票")?.due))")
+        await tap("day.add." + k(9), w)
+        check("点某天的加号，就在那天写", within("day.new", "day." + k(9)))
+        await tap("day.new", w); type("带病历", w); enter(w); await pause(0.4)
+        check("回车保存，定在那天", it("带病历")?.due == k(9) && within("card.带病历", "day." + k(9)) && !shows("day.new"), "\(String(describing: it("带病历")?.due))")
+        await tap("day.add." + k(0), w); await tap("day.add." + k(1), w)
+        check("没写就换一天，前一个收起来", within("day.new", "day." + k(1)))
+        await tap("day.new", w); w.firstResponder?.doCommand(by: #selector(NSResponder.cancelOperation(_:))); await pause(0.3)
+        check("Esc 收起来", !shows("day.new"))
+
+        print("已安排：拖着改日期")
+        await drag("card.交年终总结", to: "day." + k(9), w)
+        check("拖到哪天就改到哪天，提醒跟着挪", it("交年终总结")?.due == k(9) && it("交年终总结")?.remind == on(9, 10) && within("card.交年终总结", "day." + k(9)), "\(String(describing: it("交年终总结")?.due))")
+        check("说一声挪到了哪天", shows("undo.text")); shot(w, "91-plan-moved")
+        await tap("undo", w)
+        check("撤销，回到原来那天", it("交年终总结")?.due == k(1) && it("交年终总结")?.remind == on(1, 10) && !shows("undo"))
+        await drag("card.回复供应商报价", to: "day." + k(1), w)
+        for _ in 0..<20 where shows("plan.late") { await pause(0.1) } // 等它收完
+        check("过了日期的拖到明天，离开进行中，最上面那组也没了", it("回复供应商报价")?.due == k(1) && m.engine.item(it("回复供应商报价")!.id) == nil && !shows("plan.late"), "\(it("回复供应商报价")?.due ?? "") \(shows("plan.late"))")
+        await tap("undo", w)
+        check("撤销，又回到进行中", it("回复供应商报价")?.due == k(-2) && m.engine.item(it("回复供应商报价")!.id) != nil && shows("plan.late"))
+
+        let was = m.state
+        await drag("card.交年终总结", to: "day." + k(9), w, as: "别处拖来的一段字")
+        check("从别处拖来的字不收", m.state == was && !shows("undo"))
+
+        await drag("card.体检", to: "card.交年终总结", w)
+        check("按天列着时，落在别的任务上也是改日期，不会归到它下面", it("体检")?.remind == on(1, 8, 30) && it("交年终总结")?.subs.isEmpty == true)
+        await tap("undo", w)
+
+        print("已安排：要做好几天的")
+        add("迁移旧数据", 0); add("整理素材", -3); add("核对账单", -4)
+        m.act { _ in }; await pause(0.4); await tap("card.整理素材", w)
+        check("过了日期的，没有截止日期", within("card.整理素材", "plan.late") && shows("deadline") && !shows("deadline.date"))
+        m.act { $0.setDeadline(it("整理素材")!.id, k(2)); $0.setDeadline(it("迁移旧数据")!.id, k(9)); $0.setDeadline(it("核对账单")!.id, k(-1)) }
+        await pause(0.5); shot(w, "91-plan-deadline")
+        check("定了截止日期，就算今天的，不再是过了日期", within("card.整理素材", "day." + k(0)) && within("card.迁移旧数据", "day." + k(0)) && shows("deadline.date"))
+        check("截止日期也过了的，还在过了日期里", within("card.核对账单", "plan.late"))
+
+        print("已安排：日历")
+        await tap("plan.calendar", w); await pause(0.3); shot(w, "92-plan-calendar")
+        check("从这周一起四周，铺满中间", shows("day." + k(monday)) && shows("day." + k(monday + 27)) && !shows("day." + k(monday + 28)) && !shows("day." + k(monday - 1)) && abs(gap()) < 1, "\(gap())")
+        check("任务在那天的格子里，格子不会被撑大", within("chip.交年终总结", "day." + k(1)) && within("chip.体检", "day." + k(9)) && Set((0..<28).map { Int(Probe.frame("day." + k(monday + $0))!.height.rounded()) }).count == 1)
+        check("过了日期的单独在上面，不在格子里", within("chip.回复供应商报价", "plan.late"))
+        let cell = Probe.frame("day." + k(busy))!, row = m.engine.scheduled(m.now).filter { $0.day == k(busy) }.map(\.item.name)
+        check("那天有提醒的排最前", row.first == "招聘面试" && within("chip.招聘面试", "day." + k(busy)))
+        let seen = row.filter { shows("chip." + $0) }.count
+        check("放不下的写还有几个，不出格", seen >= 1 && (seen == row.count || within("more." + k(busy), "day." + k(busy))), "\(seen)/\(row.count) \(cell)")
+        func week(_ n: Int) -> Int { (n - monday) / 7 }
+        func covers(_ n: String, _ a: Int, _ b: Int) -> Bool { // 从 a 那格画到 b 那格，跨了周就分几条
+            (week(a)...week(b)).allSatisfy { x in
+                let from = max(a, monday + x * 7), to = min(b, monday + x * 7 + 6)
+                guard let f = Probe.frame("bar.\(x).\(n)"), let l = Probe.frame("day." + k(from)), let r = Probe.frame("day." + k(to)) else { return false }
+                return f.minX < l.midX && f.minX > l.minX - 10 && f.maxX > r.midX && f.maxX < r.maxX + 10 && f.minY >= l.minY && f.maxY <= l.maxY
+            }
+        }
+        check("要做好几天的，从开始画到截止", covers("迁移旧数据", 0, 9) && covers("整理素材", max(-3, monday), 2) && !shows("chip.迁移旧数据"))
+        let laid = Probe.names.filter { $0.hasPrefix("chip.") || $0.hasPrefix("bar.") || $0.hasPrefix("more.") }.compactMap { n in Probe.frame(n).map { (n, $0.insetBy(dx: 0.5, dy: 0.5)) } }
+        let hits = laid.indices.flatMap { i in laid.indices.filter { $0 > i && laid[i].1.intersects(laid[$0].1) }.map { "\(laid[i].0) \(laid[$0].0)" } }
+        check("谁也不压着谁", hits.isEmpty, "\(hits)")
+        await drag("bar.0.整理素材", to: "day." + k(1), w)
+        check("拖到哪天就从哪天开始，截止日期不动", it("整理素材")?.due == k(1) && it("整理素材")?.deadline == k(2) && covers("整理素材", 1, 2))
+        await tap("undo", w); check("撤销，又从原来那天开始", it("整理素材")?.due == k(-3) && it("整理素材")?.deadline == k(2) && e.item(it("整理素材")!.id) != nil)
+        await drag("chip.季度复盘", to: "day." + k(monday + 25), w)
+        check("在日历里也能拖", it("季度复盘")?.due == k(monday + 25) && within("chip.季度复盘", "day." + k(monday + 25)))
+        await tap("undo", w)
+        if monday < 0 {
+            await drag("chip.季度复盘", to: "day." + k(monday), w)
+            check("过去的日子拖不进去", it("季度复盘")?.due == k(18))
+        }
+        for _ in 0..<4 { hover("day.add." + k(3), w); await pause(0.03) } // 鼠标在格子里才露出来
+        await tap("day.add." + k(3), w); await tap("day.new", w); type("取快递", w); enter(w); await pause(0.4)
+        check("日历里也能在某天写", it("取快递")?.due == k(3) && within("chip.取快递", "day." + k(3)))
+
+        print("已安排：日历里点一个")
+        press("交年终总结", w); await pause(0.5)
+        if let p = pop() {
+            check("弹出它是什么", shows("pop.name") && shows("pop.date") && shows("pop.deadline")); shot(p, "93-plan-pop")
+            await tap("pop.finish", p); await pause(0.4)
+            check("点完成，从日历里收走，说一声", it("交年终总结") == nil && !shows("chip.交年终总结") && shows("undo.text"))
+            await tap("undo", w); await pause(1.3)
+            check("撤销，回到那天，还是不在进行中", it("交年终总结")?.due == k(1) && shows("chip.交年终总结") && m.engine.item(it("交年终总结")!.id) == nil)
+        } else { check("弹出它是什么", false, "\(String(describing: w.childWindows))") }
+        w.setContentSize(NSSize(width: 960, height: 568)); await pause(0.4); shot(w, "94-plan-small")
+        check("窗口最小时，日历还在，格子一样高", within("more." + k(busy), "day." + k(busy)) && Set((0..<28).compactMap { Probe.frame("day." + k(monday + $0)).map { Int($0.height.rounded()) } }).count == 1)
+        await tap("more." + k(busy), w); await pause(0.4)
+        if let p = pop() {
+            check("点还有几个，列全", row.allSatisfy { shows("more.item." + $0) }); shot(p, "95-plan-more")
+            await tap("more.item.写测试计划", p); await pause(0.3)
+            await tap("pop.open", p); await pause(0.6)
+            check("打开任务：回到列表，右边是它", m.schedule.kind == .list && shows("head.check.写测试计划") && within("card.写测试计划", "middle"), "\(m.schedule)")
+        } else { check("点还有几个，列全", false) }
+        w.setContentSize(NSSize(width: 1080, height: 900)); await pause(0.3)
+
+        print("已安排：翻页")
+        await tap("plan.calendar", w)
+        await tap("plan.back", w); check("不能翻到这周以前", m.schedule.from == nil)
+        await tap("plan.next", w); await tap("plan.next", w)
+        check("往后翻两周", !shows("day." + k(monday + 13)) && shows("day." + k(monday + 14)) && shows("day." + k(monday + 41)))
+        await tap("plan.home", w)
+        check("回到这周", m.schedule.from == nil && shows("day." + k(monday)) && !shows("plan.home"))
+        m.request(it("季度复盘")!, .rename); await pause(0.6)
+        check("右键改名：留在已安排，换成列表，右边是它", m.section == .plan && m.schedule.kind == .list && shows("head.check.季度复盘"))
+        for (name, look) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
+            w.appearance = NSAppearance(named: look)
+            for x in ["list", "calendar"] { await tap("plan." + x, w); await pause(0.3); shot(w, "96-plan-\(x)-\(name)") }
+        }
+        w.appearance = nil
+        w.close()
+    }
+
+    /// 拖着归类，收回
+    static func tuck(_ d: AppDelegate) async {
+        let m = d.model
+        func it(_ n: String) -> Item? { m.engine.open.first { $0.name == n } }
+        func shows(_ n: String) -> Bool { Probe.frame(n) != nil }
+        d.openTasks(); await pause(0.5)
+        guard let w = d.tasksWindow else { check("打开任务面板", false); return }
+        w.setContentSize(NSSize(width: 1080, height: 900)); await pause(0.2)
+
+        print("拖到另一个任务上，归到它下面")
+        await tap("section.now", w)
+        let until = m.state.end, was0 = m.state, kb = it("kb-unanswered")!, metrics = it("metrics")!
+        await drag("card.flowboard", to: "card.metrics", w) { shot(w, "97-tuck-over") }
+        check("松手就成了它的子任务，右边打开它", it("flowboard") == nil && it("metrics")?.subs.map(\.name) == ["flowboard"] && shows("head.check.metrics") && shows("subcheck.flowboard") && shows("undo.text"))
+        shot(w, "97-tucked")
+        await tap("undo", w)
+        func plain(_ s: JuggleCore.State) -> [Item] { s.items.map { var x = $0; x.editedAt = .distantPast; return x } } // 什么时候改的要记新的，多台设备靠它对齐
+        check("撤销，和原来一样", plain(m.state) == plain(was0) && !shows("undo"))
+        await drag("card.kb-unanswered", to: "card.metrics", w)
+        check("正专注着的也能归，计时不断", m.engine.main?.id == metrics.id && m.engine.mainSub?.id == kb.id && m.state.end == until && m.state.phase == .running)
+        await tap("undo", w); check("撤销，还专注着它", m.engine.main?.id == kb.id && m.engine.mainSub == nil && m.state.end == until)
+        let was1 = m.state
+        await drag("card.flowboard", to: "card.flowboard", w); await drag("card.flowboard", to: "card.metrics", w, as: "别处拖来的一段字")
+        check("拖到自己身上、从别处拖来的字，都不收", m.state.items == was1.items && !shows("undo"))
+        await tap("card.metrics", w); await drag("card.flowboard", to: "detail", w)
+        check("拖到右边打开着的任务上，也归到它下面", it("metrics")?.subs.map(\.name) == ["flowboard"] && shows("head.check.metrics"))
+        await tap("undo", w)
+
+        print("拖进去以后，点收回")
+        m.act { $0.agentSaid(session: "p1", agent: "claude", dir: "/w/postcard", at: Date()); $0.agentStopped(session: "p1", agent: "claude", dir: "/w/postcard", text: "好了", at: Date()); $0.play(kb.id) }
+        await pause(0.4); await drag("card.postcard", to: "card.metrics", w)
+        check("从对话来的任务拖进去，对话也跟过去", it("postcard") == nil && m.engine.owner(session: "p1", dir: "/w/postcard") == metrics.id && shows("subopen.postcard"))
+        await pause(6.3); check("撤销那句已经收走", !shows("undo")); shot(w, "98-tucked-talk")
+        await tap("release.postcard", w); await pause(0.4); shot(w, "98-released")
+        let card = it("postcard")
+        check("收回：又单独算一个任务，对话也回来，还在等你处理", card != nil && it("metrics")?.subs.isEmpty == true && shows("card.postcard") && m.engine.owner(session: "p1", dir: "/w/postcard") == card?.id && m.engine.waitingTalk(card?.id ?? UUID())?.id == "p1" && card?.due == Engine.day(Date()))
+        await tap("undo", w); check("收回错了也能撤销", it("postcard") == nil && it("metrics")?.subs.map(\.name) == ["postcard"])
+        await tap("release.postcard", w)
+        await drag("card.flowboard", to: "card.metrics", w); await tap("release.flowboard", w)
+        check("没有对话的也能收回", it("flowboard") != nil && it("metrics")?.subs.isEmpty == true)
+        m.act { $0.addLater("想想明年"); $0.addLater("年会节目") }; await tap("section.later", w)
+        await drag("card.年会节目", to: "card.想想明年", w)
+        check("稍后做的也能归，还在稍后做", m.state.later.first { $0.name == "想想明年" }?.subs.map(\.name) == ["年会节目"])
+        m.act { $0.addItem("买车票"); $0.addItem("交年终总结") }; await tap("section.plan", w); await tap("card.买车票", w); await drag("card.交年终总结", to: "detail", w)
+        check("在已安排里，拖到右边也能归", it("买车票")?.subs.map(\.name) == ["交年终总结"] && it("交年终总结") == nil)
+        w.close()
+    }
+
+    /// 在输入框里按回车。直接告诉输入框：窗口在后台时，按键送不到
+    static func enter(_ w: NSWindow) { w.firstResponder?.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
+
+    /// 旁白那样按一下。窗口在后台时，点按手势收不到模拟的鼠标
+    static func press(_ label: String, _ w: NSWindow) {
+        NSApp.accessibilitySetValue(true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
+        var left = 6000
+        func find(_ x: Any) -> NSObject? {
+            left -= 1
+            guard left > 0, let o = x as? NSObject else { return nil }
+            func get(_ k: String) -> Any? { o.responds(to: Selector((k))) ? o.perform(Selector((k)))?.takeUnretainedValue() : nil }
+            if let l = get("accessibilityLabel") as? String, l.hasSuffix(label), o.responds(to: Selector(("accessibilityPerformPress"))) { return o }
+            for c in get("accessibilityChildren") as? [Any] ?? [] { if let hit = find(c) { return hit } }
+            return nil
+        }
+        guard let o = w.contentView.flatMap(find) else { check("找到能按的 \(label)", false); return }
+        o.perform(Selector(("accessibilityPerformPress")))
+    }
+
+    // MARK: 拖放
+
+    /// 不动真的光标：按下、拖动照常发给窗口，系统要开始拖的那一下截住，把带着的东西直接交给落点
+    static func drag(_ from: String, to: String, _ w: NSWindow, as other: String? = nil, over: () -> Void = {}) async {
+        guard let a = Probe.frame(from), let b = Probe.frame(to) else { check("找到 \(from)、\(to)", false); return }
+        Drags.start(); Drags.writers = []
+        let p = CGPoint(x: a.midX, y: a.midY)
+        func ev(_ t: NSEvent.EventType, _ dx: CGFloat) -> NSEvent {
+            NSEvent.mouseEvent(with: t, location: CGPoint(x: p.x + dx, y: p.y - dx), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        NSApp.sendEvent(ev(.leftMouseDown, 0)); await pause(0.05)
+        for i in 1...30 where Drags.writers.isEmpty { NSApp.sendEvent(ev(.leftMouseDragged, CGFloat(min(i, 12)) * 3)); await pause(0.03) }
+        NSApp.sendEvent(ev(.leftMouseUp, 36)); await pause(0.05)
+        guard !Drags.writers.isEmpty else { check("\(from) 拖得起来", false); return }
+        let info = FakeDrag(w, CGPoint(x: b.midX, y: b.minY + 6))
+        info.draggingPasteboard.writeObjects(other.map { [$0 as NSString] } ?? Drags.writers)
+        // SwiftUI 在每个落点上放了一层来接；叠着的，最里面的先接
+        func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+        guard let into = all(w.contentView!).last(where: { !$0.registeredDraggedTypes.isEmpty && !$0.isHiddenOrHasHiddenAncestor && $0.convert($0.bounds, to: nil).contains(info.draggingLocation) }) else { return }
+        info.lastOperation = into.draggingEntered(info)
+        var op = NSDragOperation()
+        for _ in 0..<3 { op = into.draggingUpdated(info); info.lastOperation = op; await pause(0.05) } // 真的拖着时会一直问
+        over()
+        if op != [] && into.prepareForDragOperation(info) { _ = into.performDragOperation(info); into.concludeDragOperation(info) } else { into.draggingExited(info) }
+        await pause(0.7)
+    }
+
     static func fastForward(_ m: AppModel, _ s: TimeInterval) {
         var event: EngineEvent?
         m.act { event = $0.tick(now: Date().addingTimeInterval(s)) }
@@ -1203,6 +1482,55 @@ enum SelfTest {
         guard let img = f(.null, 1 << 3, UInt32(w.windowNumber), 1 << 0)?.takeRetainedValue() else { print("  - 截图失败 \(name)"); return }
         let rep = NSBitmapImageRep(cgImage: img)
         try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent(name + ".png"))
+    }
+}
+
+/// 截住系统开始拖的那一下，记下带着什么
+private enum Drags {
+    static var writers: [any NSPasteboardWriting] = []
+    private static var on = false
+
+    static func start() {
+        guard !on else { return }
+        on = true
+        method_exchangeImplementations(class_getInstanceMethod(NSView.self, #selector(NSView.beginDraggingSession(with:event:source:)))!,
+                                       class_getInstanceMethod(NSView.self, #selector(NSView.jg_begin(with:event:source:)))!)
+    }
+}
+
+private extension NSView {
+    @objc func jg_begin(with items: [NSDraggingItem], event: NSEvent, source: any NSDraggingSource) -> NSDraggingSession {
+        Drags.writers = items.compactMap { $0.item as? any NSPasteboardWriting }
+        return NSDraggingSession()
+    }
+}
+
+/// 一次假的拖放：带着什么、在窗口的哪里
+private final class FakeDrag: NSObject, NSDraggingInfo {
+    let draggingDestinationWindow: NSWindow?
+    let draggingLocation: NSPoint
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+    init(_ w: NSWindow, _ at: NSPoint) { (draggingDestinationWindow, draggingLocation) = (w, at) }
+
+    let draggingSourceOperationMask: NSDragOperation = [.copy, .move, .generic]
+    var draggedImageLocation: NSPoint { draggingLocation }
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    let draggingSequenceNumber = Int.random(in: 1...1_000_000)
+    /// 系统自己的那种还答得出这一句，SwiftUI 会问
+    @objc(_lastDragDestinationOperation) var lastOperation: NSDragOperation = []
+    var draggingFormation = NSDraggingFormation.none
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {
+        var stop = ObjCBool(false)
+        for (i, x) in (draggingPasteboard.readObjects(forClasses: classes, options: searchOptions) ?? []).enumerated() where !stop.boolValue {
+            guard let w = x as? any NSPasteboardWriting else { continue }
+            block(NSDraggingItem(pasteboardWriter: w), i, &stop)
+        }
     }
 }
 #endif

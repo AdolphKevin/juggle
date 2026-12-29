@@ -20,7 +20,7 @@ quiet() {
   echo "一直有人在用电脑，用键盘的两段没有跑"; return 3
 }
 
-# 各段互不依赖，各用一份数据。agents、timeup、report、langs、update 不用键盘，其余两段会激活窗口
+# 各段互不依赖，各用一份数据。agents、timeup、report、plan、tuck、langs、update 不用键盘，其余两段会激活窗口
 part() {
 DATA=$(mktemp -d)
 python3 - "$DATA/state.json" $1 <<'P'
@@ -34,7 +34,7 @@ json.dump({
     {"id": ids[1], "name": "kb-unanswered", "note": "", "seenAt": 12},
     {"id": ids[2], "name": "metrics", "note": "只差整理上线说明", "seenAt": 9}],
   "later": [], "phase": "running", "mainID": ids[1], "clockIndex": 12, "mainsThisClock": [ids[1]],
-  "start": now - 480, "end": now + (6 if quick else 17*60 - 2), "workMinutes": 25, "restMinutes": 0.1 if quick else 5}, open(sys.argv[1], "w"))
+  "start": now - 480, "end": now + (12 if quick else 17*60 - 2), "workMinutes": 25, "restMinutes": 0.1 if quick else 5}, open(sys.argv[1], "w"))
 if sys.argv[2] in ("report", "reportnew", "langs"):  # 上上周到今天的专注记录。上周的是写死的，界面上该是几就是几
   uid = lambda: str(uuid.uuid4()).upper()
   today = datetime.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -122,13 +122,23 @@ langs() {
   cat $G.*; return $bad
 }
 [[ $2 == langs && -z $JG_LANGS ]] && { langs; exit $?; }
+# 几段一起跑，用逗号隔开：./selftest.sh 截图目录 plan,report,langs。不含 main、panel
+[[ $2 == *,* ]] && {
+  G=$(mktemp); PIDS=(); CODE=0
+  for x in ${(s:,:)2}; do { if [[ $x == langs ]]; then langs; else part $x; fi } > $G.$x 2>&1 & PIDS+=($!); done
+  for p in $PIDS; do wait $p || CODE=1; done
+  for x in ${(s:,:)2}; do echo "== $x"; cat $G.$x; done
+  exit $CODE
+}
 [[ -n "$2" ]] && { part $2; exit $?; } # 只跑一段：./selftest.sh 截图目录 timeup
-A=$(mktemp); B=$(mktemp); C=$(mktemp); D=$(mktemp); E=$(mktemp); G=$(mktemp); H=$(mktemp); CODE=0
+A=$(mktemp); B=$(mktemp); C=$(mktemp); D=$(mktemp); E=$(mktemp); G=$(mktemp); H=$(mktemp); I=$(mktemp); J=$(mktemp); CODE=0
 part agents > $B 2>&1 & P2=$!
 part timeup > $C 2>&1 & P3=$!
 part report > $E 2>&1 & P4=$!
 langs > $G 2>&1 & P5=$!
 part update > $H 2>&1 & P6=$!
+part plan > $I 2>&1 & P7=$!
+part tuck > $J 2>&1 & P8=$!
 # 这两段都要激活窗口，一段接一段，不然互相抢键盘
 quiet || CODE=3
 if [[ $CODE == 0 ]]; then
@@ -140,4 +150,6 @@ wait $P3 || CODE=1; cat $C
 wait $P4 || CODE=1; cat $E
 wait $P5 || CODE=1; cat $G
 wait $P6 || CODE=1; cat $H
+wait $P7 || CODE=1; cat $I
+wait $P8 || CODE=1; cat $J
 exit $CODE

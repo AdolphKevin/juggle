@@ -60,6 +60,8 @@ public struct Sub: Codable, Identifiable, Equatable {
     public var handedTo: String?
     /// 归类过来的，名字还跟着对话的标题走；自己改过名就不跟了
     public var titleFrom: String?
+    /// 归类过来之前，它自己是个什么样的任务。收回时照这个还原
+    public var was: Origin?
 
     public init(id: UUID = UUID(), name: String) { self.id = id; self.name = name }
 
@@ -72,6 +74,23 @@ public struct Sub: Codable, Identifiable, Equatable {
         queuedDir = try c.decodeIfPresent(String.self, forKey: .queuedDir)
         handedTo = try c.decodeIfPresent(String.self, forKey: .handedTo)
         titleFrom = try c.decodeIfPresent(String.self, forKey: .titleFrom)
+        was = try c.decodeIfPresent(Origin.self, forKey: .was)
+    }
+
+    /// 原来是个任务，后来归过来的。0.1.3 和更早归的没记下原样，只认得出名字取自对话的
+    public var tucked: Bool { was != nil || titleFrom != nil }
+}
+
+/// 归类之前的任务
+public struct Origin: Codable, Equatable {
+    public var item: Item
+    /// 那时在稍后做，不在手上
+    public var later: Bool
+
+    init(_ it: Item, later: Bool) {
+        item = it
+        item.subs = it.subs.map { Sub(id: $0.id, name: $0.name) } // 只为认得哪几个是它的，免得一层套一层越存越多
+        self.later = later
     }
 }
 
@@ -147,17 +166,22 @@ public extension Engine {
 
     func acceptSub(_ item: UUID, _ sub: UUID) { editSub(item, sub) { $0.suggestedBy = nil } }
 
-    /// 稍后做的，挪进进行中；已经在进行中就不动
+    /// 稍后做的，挪进进行中，没定日期就是当天做；已经在进行中就不动
     func bringIn(_ id: UUID, at now: Date = Date(), claimDirs: Bool = true) {
         guard let i = state.later.firstIndex(where: { $0.id == id }) else { return }
         var it = state.later.remove(at: i)
         it.seenAt = look(now)
         it.placedAt = now
-        state.items.append(it)
+        state.items.append(it.today(now))
         if claimDirs { claimByName() }
     }
 
-    func putOff(_ id: UUID, at now: Date = Date()) { putOff(id, now, placedAt: now) }
+    /// 放到稍后做：不定哪天了，日期清掉。有截止日期的、重复的还得按日子来，留着
+    func putOff(_ id: UUID, at now: Date = Date()) {
+        guard let it = item(id) else { return }
+        if it.deadline == nil && it.repeats == nil { edit(id) { ($0.due, $0.monthDay) = (nil, nil) } }
+        putOff(id, now, placedAt: now)
+    }
 
     private func putOff(_ id: UUID, _ now: Date, placedAt: Date) {
         guard var it = take(id, now) else { return }
@@ -288,24 +312,86 @@ public extension Engine {
     /// 定在今天之后：还没到日子，不算进行中
     func isAhead(_ it: Item, _ now: Date) -> Bool { it.due.map { $0 > Self.day(now) } ?? false }
 
-    /// 今天或以前的放进进行中，以后的放到已安排。正在专注的先不动，换到别的任务后再移走
+    /// 过了日期还没做完。有截止日期的看截止日期
+    func isLate(_ it: Item, _ now: Date) -> Bool { it.lastDay.map { $0 < Self.day(now) } ?? false }
+
+    /// 该列在哪一天：要做好几天的，开始之后每天都算当天的，过了截止日期才算过期。没定日期的看提醒，提醒那天过了就不算
+    func planDay(_ it: Item, _ now: Date) -> String? {
+        let today = Self.day(now)
+        guard let due = it.due, let last = it.lastDay else { return it.remind.map(Self.day).flatMap { $0 < today ? nil : $0 } }
+        return min(max(due, today), last)
+    }
+
+    /// 定了日子、还没做完的，按日子排；同一天里，那天有提醒的按钟点排在前面
+    func scheduled(_ now: Date) -> [(day: String, item: Item)] {
+        open.enumerated().compactMap { i, it in planDay(it, now).map { day in
+            (day: day, at: it.remind.flatMap { Self.day($0) == day ? $0 : nil } ?? .distantFuture, i: i, item: it)
+        } }
+        .sorted { ($0.day, $0.at, $0.i) < ($1.day, $1.at, $1.i) }
+        .map { ($0.day, $0.item) }
+    }
+
+    /// 挪到某一天：从那天开始做，截止日期不动。只定了提醒的，挪的是提醒
+    func move(_ id: UUID, to day: String, now: Date = Date()) {
+        guard let it = task(id), let old = planDay(it, now), old != day else { return }
+        if it.due != old, it.remind.map(Self.day) == old { moveRemind(id, from: old, to: day, now) }
+        if it.due != nil { setDue(id, day, now: now) }
+    }
+
+    /// 挪错了放回去：old 是挪之前的样子，active 是那时在不在进行中
+    func unmove(_ old: Item, active: Bool, now: Date = Date()) {
+        guard task(old.id) != nil else { return }
+        setDue(old.id, old.due, now: now)
+        edit(old.id) { ($0.deadline, $0.monthDay, $0.repeats, $0.remind, $0.reminded, $0.seenAt) = (old.deadline, old.monthDay, old.repeats, old.remind, old.reminded, old.seenAt) }
+        if !active, item(old.id) != nil { putOff(old.id, now, placedAt: now) }
+    }
+
+    /// 几点不变，换到另一天。换过去时已经过了的，不补响
+    private func moveRemind(_ id: UUID, from a: String, to b: String, _ now: Date) {
+        edit(id) { it in
+            guard let at = it.remind, let new = Self.shift(at, from: a, to: b) else { return }
+            it.remind = new
+            it.reminded = new > now ? 0 : 2
+        }
+    }
+
+    private static func shift(_ at: Date, from a: String, to b: String) -> Date? {
+        guard let a = date(a), let b = date(b) else { return nil }
+        let cal = Calendar(identifier: .gregorian)
+        return cal.date(byAdding: .day, value: cal.dateComponents([.day], from: a, to: b).day!, to: at)
+    }
+
+    /// 今天或以前的放进进行中，以后的放到已安排。正在专注的先不动，换到别的任务后再移走。
+    /// 提醒和原来的日期是同一天的，跟着挪。挪到了截止日期以后，原来的截止日期就作废
     func setDue(_ id: UUID, _ day: String?, now: Date = Date()) {
+        if let it = task(id), let old = it.due, let day, old != day, it.remind.map(Self.day) == old { moveRemind(id, from: old, to: day, now) }
         edit(id) { it in
             it.due = day
             it.monthDay = day.flatMap { Int($0.suffix(2)) }
             if day == nil { it.repeats = nil }
+            if day == nil || it.deadline ?? "" < day! { it.deadline = nil }
         }
         guard let it = task(id), it.due != nil else { return }
         if !isAhead(it, now) { bringIn(id, at: now); return }
         guard item(id) != nil, !(isClockOn && state.mainID == id) else { return }
         if state.tailID == id { state.tailID = nil }
-        putOff(id, at: now)
+        putOff(id, now, placedAt: now)
+    }
+
+    /// 最晚哪天做完，不早于开始那天。没定日期就从今天开始做
+    func setDeadline(_ id: UUID, _ day: String?, now: Date = Date()) {
+        if day != nil, task(id)?.due == nil { setDue(id, Self.day(now), now: now) }
+        edit(id) { it in it.deadline = day.map { max($0, it.due ?? $0) } }
     }
 
     /// 按日期归位。定在以后、手上也没在做的移出进行中；到了日子的自己回来。
     /// 每天只放回一次，之后你又挪到稍后做的，就不再动它。
     /// 归位的时间都算当天零点：各台设备算出来一样，也盖不过你当天自己挪的
     internal func arrange(_ now: Date) {
+        if !state.dated {
+            state.dated = true
+            for i in state.items.indices { state.items[i] = state.items[i].today(now) }
+        }
         let dawn = Calendar.current.startOfDay(for: now)
         for it in state.items where isAhead(it, now) && ![state.mainID, state.nextID, state.tailID].contains(it.id) { putOff(it.id, now, placedAt: dawn) }
         let today = Self.day(now), last = state.arrangedOn ?? ""
@@ -348,26 +434,19 @@ public extension Engine {
         guard let r = it.repeats, let due = it.due else { return nil }
         var n = Item(id: it.id.derived("next"), name: it.name, at: look(now), dirs: it.dirs)
         n.due = Self.nextDue(due, r, monthDay: it.monthDay, now: now)
+        n.deadline = it.deadline.flatMap(Self.date).flatMap { Self.shift($0, from: due, to: n.due!) }.map(Self.day)
         n.monthDay = it.monthDay
         n.repeats = r
         n.subs = it.subs.filter { $0.suggestedBy == nil }.map { Sub(id: $0.id.derived("next sub"), name: $0.name) }
-        if let at = it.remind, let a = Self.date(due), let b = Self.date(n.due!) {
-            let cal = Calendar(identifier: .gregorian)
-            n.remind = cal.date(byAdding: .day, value: cal.dateComponents([.day], from: a, to: b).day!, to: at)
-        }
+        n.remind = it.remind.flatMap { Self.shift($0, from: due, to: n.due!) }
         return n
     }
 
-    /// 到点的提醒。专注时先攒着，这一轮结束才给
+    /// 到点的提醒。时间是你自己定的，专注时也照样给
     func takeReminders(_ now: Date) -> [Item] {
-        guard !isClockOn else { return [] }
         let hit = open.filter { $0.reminded == 0 && $0.remind ?? .distantFuture <= now }
         for it in hit { edit(it.id) { $0.reminded = 1 } }
         return hit
-    }
-
-    func heldReminders(_ now: Date) -> Int {
-        isClockOn ? open.filter { $0.reminded == 0 && $0.remind ?? .distantFuture <= now }.count : 0
     }
 
     /// 已经提醒、你还没点知道了的

@@ -46,7 +46,7 @@ public enum Guide {
             /bin/sh -c '"$HOME/Library/Application Support/Juggle/bin/juggle" hook 名字 said >/dev/null 2>&1 || true'
             /bin/sh -c '"$HOME/Library/Application Support/Juggle/bin/juggle" hook 名字 stopped >/dev/null 2>&1 || true'
 
-        它还会读这几项，有就用：last_assistant_message 或 prompt_response（你最后的回复，只留最后一句）、transcript_path。
+        它还会读这几项，有就用：last_assistant_message 或 prompt_response（你最后的回复，只留最后一句）、transcript_path。transcript_path 写明是 null 的，当成工具自己在后台开的对话，不记。
 
         其他情况，例如用插件接入，就自己把值传进来：
 
@@ -163,7 +163,7 @@ public enum Guide {
             /bin/sh -c '"$HOME/Library/Application Support/Juggle/bin/juggle" hook NAME said >/dev/null 2>&1 || true'
             /bin/sh -c '"$HOME/Library/Application Support/Juggle/bin/juggle" hook NAME stopped >/dev/null 2>&1 || true'
 
-        It also reads these fields when present: last_assistant_message or prompt_response (your final reply; only the last sentence is kept) and transcript_path.
+        It also reads these fields when present: last_assistant_message or prompt_response (your final reply; only the last sentence is kept) and transcript_path. If transcript_path is explicitly null, the conversation is treated as one the tool opened in the background and is not recorded.
 
         Otherwise, for example when connecting through a plugin, pass the values yourself:
 

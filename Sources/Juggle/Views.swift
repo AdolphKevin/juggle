@@ -25,7 +25,7 @@ struct ClockPanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header.padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 14)
-            if !engine.ringing.isEmpty { reminders.padding(.bottom, 10) }
+            if !engine.ringing.isEmpty { ReminderRows(model: model, tag: "pop.", done: close).padding(.bottom, 10) }
             Divider()
             itemList.padding(.top, 10).padding(.bottom, 8)
             Divider()
@@ -191,29 +191,6 @@ struct ClockPanelView: View {
                     }
             }
             .padding(.leading, 14).padding(.trailing, 14).frame(height: 36) }
-        }
-    }
-
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title).font(.system(size: 11)).foregroundStyle(.secondary)
-            .padding(.horizontal, 18).padding(.bottom, 2)
-    }
-
-    // MARK: 到点的提醒
-
-    private var reminders: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            sectionTitle(L("提醒"))
-            ForEach(engine.ringing) { it in
-                HStack(spacing: 10) {
-                    BallButton(ball: model.ball(it), hint: L("马上专注它"), near: true) { model.act { $0.hush(it.id); $0.play(it.id) }; close() }
-                    Text(it.name).font(.system(size: 13)).lineLimit(1)
-                    if let at = it.remind { Text(Days.clock(at)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary) }
-                    Spacer(minLength: 8)
-                    Button(L("知道了")) { withAnimation(.snappy) { model.act { $0.hush(it.id) } } }.buttonStyle(ChipStyle()).probe("pop.hush." + it.name)
-                }
-                .padding(.horizontal, 14).frame(height: 38)
-            }
         }
     }
 
@@ -562,6 +539,42 @@ struct ReturnView: View {
         .padding(16)
         .frame(width: 360)
     }
+}
+
+// MARK: - 到点的提醒
+
+/// 小窗里和单独弹出来的都用它
+struct ReminderRows: View {
+    @ObservedObject var model: AppModel
+    let tag: String
+    var done: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(L("提醒")).font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.bottom, 2)
+            ForEach(model.engine.ringing) { it in
+                HStack(spacing: 10) {
+                    BallButton(ball: model.ball(it), hint: L("马上专注它"), near: true) { model.act { $0.hush(it.id); $0.play(it.id) }; done() }.probe(tag + "go." + it.name)
+                    Text(it.name).font(.system(size: 13)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    if let at = it.remind { Text(when(at)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary).fixedSize() }
+                    Spacer(minLength: 8)
+                    Button(L("知道了")) { withAnimation(.snappy) { model.act { $0.hush(it.id) } } }.buttonStyle(ChipStyle()).fixedSize().probe(tag + "hush." + it.name)
+                }
+                .padding(.horizontal, 14).frame(minHeight: 38)
+            }
+        }
+    }
+
+    /// 电脑关着时错过的，写上是哪天的
+    private func when(_ at: Date) -> String {
+        (Calendar.current.isDate(at, inSameDayAs: model.now) ? "" : Days.name(Engine.day(at), now: model.now) + " ") + Days.clock(at)
+    }
+}
+
+/// 到点时挂在菜单栏下面，点了才收
+struct ReminderView: View {
+    @ObservedObject var model: AppModel
+    var body: some View { ReminderRows(model: model, tag: "remind.").padding(.top, 12).padding(.bottom, 8).frame(width: 360).id(Lang.current) }
 }
 
 // MARK: - 按钮

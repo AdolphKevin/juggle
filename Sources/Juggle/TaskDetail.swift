@@ -76,6 +76,7 @@ struct TaskDetail: View {
             Button(L("取消"), role: .cancel) {}
         } message: { _ in Text(L("“{1}”会一起删掉，找不回来；专注过的时间还算在专注报表里。目录以后可以在“设置”里恢复。", item.name)) }
         .sheet(item: $handing) { HandoffSheet(model: model, item: item, sub: $0) }
+        .modifier(TuckTarget(model: model, item: item, on: !done, radius: 16, say: $hint, then: stay)).probe("detail")
     }
 
     @ViewBuilder private var talks: some View {
@@ -124,13 +125,25 @@ struct TaskDetail: View {
             planRow("calendar", L("日期")) {
                 if let due = item.due, let date = Engine.dayDate(due) {
                     DatePicker("", selection: Binding(get: { date }, set: { d in change { $0.setDue(item.id, Engine.day(d)) } }), displayedComponents: .date)
-                        .labelsHidden().tint(due <= Engine.day(model.now) ? Look.red : nil)
+                        .labelsHidden().tint(item.deadline == nil && Days.presses(item, now: model.now) ? Look.red : nil)
                     clear(L("清掉日期")) { $0.setDue(item.id, nil) }
                 } else {
                     Menu(L("无")) {
                         DateChoices(model: model, item: item, stay: stay)
                     }
                     .menuStyle(.borderlessButton).fixedSize()
+                }
+            }
+            planRow("flag", L("截止日期")) {
+                if let last = item.deadline.flatMap(Engine.dayDate), let from = item.due.flatMap(Engine.dayDate) {
+                    DatePicker("", selection: Binding(get: { last }, set: { d in change { $0.setDeadline(item.id, Engine.day(d)) } }), in: from..., displayedComponents: .date)
+                        .labelsHidden().tint(Days.presses(item, now: model.now) ? Look.red : nil).probe("deadline.date")
+                    clear(L("清掉截止日期")) { $0.setDeadline(item.id, nil) }
+                } else {
+                    Menu(L("无")) {
+                        DeadlineChoices(model: model, item: item, stay: stay)
+                    }
+                    .menuStyle(.borderlessButton).fixedSize().probe("deadline")
                 }
             }
             planRow("bell", L("提醒")) {
@@ -343,11 +356,14 @@ struct SubRow: View {
                 case .suggested:
                     Button(L("加入子任务")) { act { $0.acceptSub(item.id, sub.id) } }
                     Button(L("忽略这条建议")) { act { $0.removeSub(item.id, sub.id) } }
-                case .queued, .opening, .running, .waiting, .seen:
-                    if sub.queuedDir != nil || sub.handedTo != nil, let id = model.pendingLaunch(sub) {
-                        Button(L("复制命令")) { Launcher.copy(id) }
-                    }
+                case .queued, .opening:
+                    if let id = model.pendingLaunch(sub) { Button(L("复制命令")) { Launcher.copy(id) } }
                     Button(L("收回")) { withAnimation(.snappy) { model.release(item, sub) } }
+                case .running, .waiting, .seen:
+                    if !sub.tucked { Button(L("收回")) { withAnimation(.snappy) { model.release(item, sub) } } }
+                }
+                if !sub.done && sub.suggestedBy == nil {
+                    Button(L("单独算一个任务")) { withAnimation(.snappy) { model.standAlone(item, sub) } }
                 }
                 Button(L("改名")) { renaming = true }
                 Button(L("删除"), role: .destructive) { act { $0.removeSub(item.id, sub.id) } }
@@ -399,15 +415,21 @@ struct SubRow: View {
                 IconButton(icon: Icon.ignore, hint: L("忽略这条建议"), say: $hint) { act { $0.removeSub(item.id, sub.id) } }.probe("ignore." + sub.name)
             case .todo:
                 IconButton(icon: Icon.hand, hint: L("交给 Agent"), say: $hint) { hint = nil; hand() }.probe("hand." + sub.name)
+                if sub.tucked { standAlone }
             case .queued, .opening:
                 if let id = model.pendingLaunch(sub) {
                     IconButton(icon: Icon.copy, hint: L("复制命令，粘到终端里执行"), say: $hint) { Launcher.copy(id) }.probe("copy." + sub.name)
                 }
                 release(L("收回，先不交给它"))
             case .running, .waiting, .seen:
-                release(L("收回，不再算它的对话"))
+                if sub.tucked { standAlone } else { release(L("收回，不再算它的对话")) }
             }
         }
+    }
+
+    /// 从别处归过来的，收回就是整个拿出去，对话也带走
+    private var standAlone: some View {
+        IconButton(icon: Icon.back, hint: L("收回，单独算一个任务"), say: $hint) { hint = nil; withAnimation(.snappy) { model.standAlone(item, sub) } }.probe("release." + sub.name)
     }
 
     private func release(_ say: String) -> some View {
@@ -496,7 +518,9 @@ struct HandoffSheet: View {
 struct DateChoices: View {
     @ObservedObject var model: AppModel
     let item: Item
-    var stay: () -> Void
+    var stay: () -> Void = {}
+    /// 不直接改，交给它挪
+    var move: ((String) -> Void)?
 
     var body: some View {
         Button(L("今天")) { due(0) }
@@ -507,8 +531,27 @@ struct DateChoices: View {
 
     private func change(_ change: @escaping (Engine) -> Void) { stay(); withAnimation(.snappy) { model.act(change) } }
     private func due(_ days: Int) {
-        change { $0.setDue(item.id, Engine.day(Calendar.current.date(byAdding: .day, value: days, to: Date())!)) }
+        let day = Engine.day(Calendar.current.date(byAdding: .day, value: days, to: Date())!)
+        if let move { move(day) } else { change { $0.setDue(item.id, day) } }
     }
+}
+
+/// 最晚哪天做完：先列接下来 7 天，更远的选好以后再改
+struct DeadlineChoices: View {
+    @ObservedObject var model: AppModel
+    let item: Item
+    var stay: () -> Void = {}
+
+    var body: some View {
+        let from = max(item.due ?? "", Engine.day(model.now))
+        ForEach(1..<8, id: \.self) { n in
+            let day = ScheduleView.plus(from, n), name = Days.name(day, now: model.now), full = Days.full(ScheduleView.date(day))
+            Button(name == L("明天") ? name : full) { change { $0.setDeadline(item.id, day) } }
+        }
+        if item.deadline != nil { Divider(); Button(L("清掉截止日期")) { change { $0.setDeadline(item.id, nil) } } }
+    }
+
+    private func change(_ change: @escaping (Engine) -> Void) { stay(); withAnimation(.snappy) { model.act(change) } }
 }
 
 struct ReminderChoices: View {

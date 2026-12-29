@@ -171,7 +171,7 @@ func deviceChecks() {
         let (c, mac, phone, flow, kb, metrics) = pair()
         mac.act(1) { $0.rename(kb, to: "未回答的问题") }; phone.act(2) { $0.setNote(kb, "差验收"); $0.setDue(kb, Engine.day(at(0)), now: at(2)) }
         mac.sync(c); phone.sync(c); mac.sync(c)
-        check("改的不是同一处，都留下", mac.e.item(kb)?.name == "未回答的问题" && mac.e.item(kb)?.note == "差验收" && mac.e.item(kb)?.due != nil && mac.e.shared == phone.e.shared)
+        check("改的不是同一处，都留下", mac.e.item(kb)?.name == "未回答的问题" && mac.e.item(kb)?.note == "差验收" && mac.e.item(kb)?.due == Engine.day(at(0)) && mac.e.shared == phone.e.shared)
         phone.act(3) { $0.rename(flow, to: "手机改的") }; mac.act(5) { $0.rename(flow, to: "电脑改的") }
         mac.sync(c); phone.sync(c); mac.sync(c)
         check("改了同一处，后改的为准，和谁先联网无关", mac.e.item(flow)?.name == "电脑改的" && phone.e.item(flow)?.name == "电脑改的")
@@ -199,7 +199,7 @@ func deviceChecks() {
     }
 
     scene("多台设备：归类和插入任务") {
-        let (c, mac, phone, flow, _, metrics) = pair()
+        let (c, mac, phone, flow, kb, metrics) = pair()
         mac.act(0) { $0.agentSaid(session: "s-1", agent: "claude", dir: "/w/misc", at: at(0)) }
         let misc = mac.e.main!.id
         mac.sync(c); phone.sync(c)
@@ -209,6 +209,17 @@ func deviceChecks() {
         mac.act(9) { $0.agentStopped(session: "s-1", agent: "claude", dir: "/w/misc", text: "请看", at: at(9)) }
         check("对话也跟过去", mac.e.status(metrics) == .waiting(since: at(9), text: "请看"))
         mac.act(9.5) { $0.agentSaid(session: "s-1", agent: "claude", dir: "/w/misc", at: at(9.5)) }
+        let kept = mac.e.shared; var t: Tucked?
+        mac.act(9.6) { t = $0.tuck(kb, under: flow, at: at(9.6)) }; mac.sync(c); phone.sync(c)
+        check("电脑上归类，手机上也归了", phone.e.task(kb) == nil && phone.e.item(flow)?.subs.map(\.id) == [kb])
+        mac.act(9.7) { $0.untuck(t!) }; mac.sync(c); phone.sync(c)
+        check("撤销也跟过去", phone.e.task(kb) != nil && phone.e.item(flow)?.subs.isEmpty == true && phone.e.shared == mac.e.shared && Set(kept.tasks.map(\.id)) == Set(phone.e.shared.tasks.map(\.id)))
+        mac.act(9.75) { $0.claim(dir: "/w/k", to: kb); $0.setNote(kb, "写到一半"); $0.setDeadline(kb, Engine.day(at(4000)), now: at(9.75)) }; mac.sync(c); phone.sync(c)
+        phone.act(9.8) { $0.tuck(kb, under: flow, at: at(9.8)) }; phone.sync(c); mac.sync(c); let tucked = mac.e.task(kb) == nil
+        phone.act(9.85) { $0.standAlone(kb, from: flow, at: at(9.85)) }; phone.sync(c); mac.sync(c)
+        check("手机上归了又收回，电脑上日期、备注、目录都还在", tucked && mac.e.task(kb).map { $0.dirs == ["/w/k"] && $0.note == "写到一半" && $0.deadline == Engine.day(at(4000)) } == true && mac.e.task(flow)?.note == "" && phone.e.shared == mac.e.shared)
+        phone.act(9.86) { $0.tuck(kb, under: flow, at: at(9.86)) }; phone.sync(c); mac.sync(c); mac.act(9.87) { $0.standAlone(kb, from: flow, at: at(9.87)) }; mac.sync(c); phone.sync(c)
+        check("手机上归的，在电脑上收回也一样", mac.e.task(kb).map { $0.dirs == ["/w/k"] && $0.note == "写到一半" } == true && phone.e.shared == mac.e.shared)
         check("再去那个对话说话，专注的是归好的子任务", mac.e.main?.id == metrics && mac.e.mainSub?.name == "misc" && mac.e.open.count == 3)
 
         mac.act(12) { $0.doNow("回邮件", at: at(12)) }; mac.sync(c); phone.sync(c)

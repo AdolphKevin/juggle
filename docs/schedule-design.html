@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Juggle 已安排设计</title>
+<style>
+/* 颜色取自 Theme.swift 的 Look */
+:root { --desk: #dfdad7; --page: #fcfbfa; --side: #f7f5f4; --card: #fff; --cardOn: #fff1ed; --field: #f8f6f5; --chip: #f4f1ef; --picked: #fff; --line: #efeae7; --ink: #1d1d20; --dim: #6f6661; --red: #c23b26; --run: #1f5f9e; --lift: 0 2px 10px rgba(107,70,54,.10); --float: 0 4px 16px rgba(107,70,54,.18); }
+[data-theme=dark] { color-scheme: dark; --desk: #3a3b41; --page: #0f0f14; --side: #1a1a20; --card: #1d1d24; --cardOn: #2b2527; --field: #26272e; --chip: #30313a; --picked: #30313a; --line: #30313a; --ink: #f0f0f3; --dim: #a0a0aa; --red: #ff6652; --run: #7db8f2; --lift: none; --float: 0 4px 16px rgba(0,0,0,.35); }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 28px 16px 64px; background: var(--desk); color: var(--ink); font: 13px/1.5 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; border-radius: 9px; padding: 5px 11px; background: var(--chip); }
+button.primary { background: #c23b26; color: #fff; font-weight: 600; }
+input, select { border: 0; border-radius: 8px; background: var(--field); padding: 5px 8px; }
+:focus-visible { outline: 2px solid var(--run); outline-offset: 1px; }
+.small { font-size: 12px; color: var(--dim); }
+.red { color: var(--red); }
+.wrap { width: 1080px; max-width: 100%; margin: 0 auto; display: grid; gap: 14px; }
+.cap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.cap h2 { margin: 0; font-size: 16px; }
+.cap > button { margin-left: auto; background: var(--card); }
+.card { background: var(--card); border-radius: 12px; box-shadow: var(--lift); }
+
+.win { position: relative; height: 780px; background: var(--page); border-radius: 12px; overflow: hidden; box-shadow: 0 10px 34px rgba(0,0,0,.25); display: grid; grid-template-columns: 176px minmax(0, 1fr); }
+.win.list { grid-template-columns: 176px minmax(0, 1fr) 348px; }
+nav { background: var(--side); padding: 36px 8px 8px; display: flex; flex-direction: column; gap: 2px; }
+nav div { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: 10px; }
+nav div.on { background: var(--picked); box-shadow: var(--lift); }
+nav .n { margin-left: auto; font-size: 12px; color: var(--dim); }
+nav hr { width: calc(100% - 20px); border: 0; border-top: 1px solid var(--line); margin: 8px 10px; }
+nav .gap { flex: 1; }
+main { min-width: 0; min-height: 0; padding: 36px 18px 86px; display: flex; flex-direction: column; gap: 12px; }
+.head { display: flex; align-items: center; gap: 14px; }
+.head h1 { margin: 0; font-size: 21px; font-weight: 600; line-height: 1.3; }
+.seg { display: flex; padding: 2px; border-radius: 9px; background: var(--chip); }
+.seg button { background: none; border-radius: 7px; padding: 4px 12px; }
+.seg button[aria-pressed=true] { background: var(--card); box-shadow: 0 1px 3px rgba(0,0,0,.12); font-weight: 600; }
+[data-theme=dark] .seg button[aria-pressed=true] { background: #4a4b56; }
+.when { margin-left: auto; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.when .step { width: 26px; height: 26px; padding: 0; }
+
+/* 列表：一天一组 */
+#list { flex: 1; min-height: 0; overflow: auto; margin: 0 -18px; padding: 0 18px; }
+.group { border-radius: 12px; padding: 2px 0 10px; }
+.group h3 { position: relative; display: flex; align-items: baseline; gap: 8px; margin: 0; padding: 4px 2px; font-size: 13px; font-weight: 600; }
+.group h3 .add { margin-left: auto; }
+.add { width: 24px; height: 24px; padding: 0; background: none; color: var(--dim); font-size: 15px; line-height: 1; } .add:hover { background: var(--chip); color: var(--ink); }
+.task { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 7px 10px; margin-bottom: 5px; cursor: grab; }
+.task.on { background: var(--cardOn); }
+.task .text { flex: 1; min-width: 0; } .task .text b { display: block; font-size: 14px; font-weight: 400; }
+.ball { flex: none; width: 20px; height: 20px; border-radius: 50%; background: #dd4b3722; border: 1.5px solid #dd4b37; }
+.tick { flex: none; width: 20px; height: 20px; padding: 0; border-radius: 50%; background: none; border: 1.5px solid var(--dim); opacity: .6; } .tick:hover { opacity: 1; background: var(--chip); }
+.over { outline: 2px solid var(--red); outline-offset: -2px; }
+.new { width: 100%; height: 38px; margin-bottom: 5px; background: var(--card); box-shadow: var(--lift); padding: 0 12px; }
+
+/* 日历：从这周起四周 */
+.late { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.late .it { width: auto; }
+.weeks { flex: 1; min-height: 0; display: grid; grid-template: 28px repeat(4, minmax(0, 1fr)) / repeat(7, minmax(0, 1fr)); overflow: hidden; }
+.weeks .wd { padding: 6px 8px 0; font-size: 12px; color: var(--dim); }
+.cell { position: relative; min-width: 0; padding: 4px; border: solid var(--line); border-width: 1px 0 0 1px; overflow: hidden; display: flex; flex-direction: column; gap: 3px; cursor: default; }
+.cell.first { border-left: 0; }
+.cell.past { background: var(--field); color: var(--dim); }
+.cell .date { height: 22px; padding: 0 4px; font-size: 13px; line-height: 22px; white-space: nowrap; }
+.cell.today .date b { display: inline-block; min-width: 22px; padding: 0 4px; margin-left: -4px; border-radius: 11px; background: #c23b26; color: #fff; text-align: center; font-weight: 600; }
+.cell .add { position: absolute; top: 3px; right: 3px; opacity: 0; } .cell:hover .add, .cell .add:focus-visible { opacity: 1; }
+.cell .new { flex: none; height: 24px; margin: 0; padding: 0 6px; font-size: 12px; background: var(--field); box-shadow: none; }
+.it { flex: none; width: 100%; padding: 2px 6px; border-radius: 6px; background: var(--chip); font-size: 12px; line-height: 17px; text-align: left; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; word-break: break-all; cursor: grab; }
+.it.two { -webkit-line-clamp: 2; word-break: normal; } .it:hover { background: var(--line); } .it .t { color: var(--dim); margin-right: 5px; font-variant-numeric: tabular-nums; }
+.rest { flex: none; padding: 0 6px; background: none; color: var(--dim); font-size: 12px; line-height: 17px; text-align: left; } .rest:hover { color: var(--ink); }
+
+aside { margin: 14px 14px 14px 0; padding: 18px; border-radius: 16px; overflow: auto; }
+aside h2 { margin: 0 0 14px; font-size: 17px; font-weight: 600; }
+.line { display: flex; align-items: center; justify-content: space-between; min-height: 34px; color: var(--dim); } .line input, .line select { color: var(--ink); }
+.sub { display: flex; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); } .sub.done { color: var(--dim); text-decoration: line-through; }
+
+.dock { position: absolute; left: 194px; bottom: 16px; width: 440px; height: 56px; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--float); }
+.list .dock { width: calc(100% - 176px - 348px - 36px); }
+.dock b { font-size: 19px; font-weight: 600; color: var(--red); } .dock div { flex: 1; min-width: 0; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#toast { position: absolute; left: 194px; bottom: 82px; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--float); } #toast[hidden] { display: none; }
+#pop { position: fixed; inset: auto; margin: 0; width: 280px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); box-shadow: var(--float); }
+#pop > b { display: block; font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+#pop .acts { display: flex; justify-content: space-between; margin-top: 10px; } #pop .it { margin-top: 4px; }
+.notes { padding: 18px 20px; } .notes h3 { margin: 0 0 8px; font-size: 14px; } .notes ul { margin: 0; padding-left: 18px; } .notes li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="cap"><h2>已安排</h2><span>可以直接点、直接拖着试。任务都是编的，现在固定为 12 月 30 日 周三 16:40。</span><button id="theme">看深色</button></div>
+
+  <div class="win list" id="win">
+    <nav id="nav" aria-label="分类"></nav>
+    <main>
+      <div class="head"><h1>已安排</h1><div class="seg" id="seg" role="group" aria-label="怎么看"></div><div class="when" id="when"></div></div>
+      <div id="body" style="display:contents"></div>
+    </main>
+    <aside class="card" id="detail"></aside>
+    <div class="dock"><b>17:00</b><div>整理首页文案<br><span class="small">官网改版</span></div><button>提前结束</button></div>
+    <div id="toast" role="status" hidden></div>
+  </div>
+
+  <div class="card notes"><h3>规则</h3><ul>
+    <li>定了日期、还没做完的都在这里，包括今天的和过了日期的。今天的同时还在“进行中”，两边是同一个任务。</li>
+    <li>列表：一天一组，只列有任务的日子。顶上写一个，就是今天的。要看哪天空，看日历。</li>
+    <li>日历：从这一周起看四周，不按月翻页，月底也能看到下个月。提醒的时间写在名字前面。放不下的写“还有几个”，点开看全。</li>
+    <li>过了日期还没做完的，单独放在最上面。</li>
+    <li>把任务拖到哪天，就改到哪天，当场能撤销。提醒和日期原来是同一天的，跟着一起挪，几点不变。</li>
+    <li>点某一天的 ＋ 新建任务，直接定在那天。日历里点空白处也行。</li>
+    <li>只定了提醒、没定日期的，按提醒那天列出来。</li>
+    <li>重复的任务只列最近一次，完成后下一次再出现。</li>
+    <li>后来加的，这一页没有画：新建的任务默认当天做；要做好几天的定一个截止日期，列表里这几天都算当天的，日历里从开始画到截止，过了截止日期才算过期。</li>
+  </ul></div>
+</div>
+<div id="pop" popover aria-label="任务"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+// 文字一律走 textContent
+const el = (tag, cls, text, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; e.append(...kids); return e; };
+const button = (cls, text, run, label) => { const b = el('button', cls, text); b.onclick = (e) => { e.stopPropagation(); run(e); }; if (label) b.setAttribute('aria-label', label); return b; };
+
+// ---- 日期 ---- 一天写成 2026-12-30
+const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const date = (k) => new Date(k + 'T12:00');
+const plus = (k, n) => { const d = date(k); d.setDate(d.getDate() + n); return key(d); };
+const gap = (a, b) => Math.round((date(b) - date(a)) / 864e5);
+const md = (k) => `${date(k).getMonth() + 1}月${date(k).getDate()}日`;
+const wd = (k) => '周' + '日一二三四五六'[date(k).getDay()];
+const TODAY = '2026-12-30', MONDAY = plus(TODAY, -((date(TODAY).getDay() + 6) % 7));
+
+// ---- 示例 ----
+let made = 0;
+const task = (name, due, remind = '', repeat = '', subs = []) => ({ id: ++made, name, due, remind, repeat, subs });
+let tasks = [
+  task('回复供应商报价', '2026-12-28'),
+  task('官网改版', '2026-12-30', '', '', [['整理首页文案', false], ['换掉旧配图', true], ['手机上看一遍', false]]),
+  task('给客户回电话', '2026-12-30', '2026-12-30T17:30'),
+  task('交年终总结', '2026-12-31', '2026-12-31T10:00', '', [['列出做完的事', true], ['写明年计划', false]]),
+  task('写周报', '2027-01-01', '2027-01-01T16:00', 'week'),
+  task('登录页报错', '2027-01-04'), task('用户访谈提纲', '2027-01-04'), task('招聘面试', '2027-01-04', '2027-01-04T14:00'), task('核对发版清单', '2027-01-04'), task('更新监控告警', '2027-01-04'),
+  task('把访谈录音整理成文字', '2027-01-06', '', '', [['第一场', false], ['第二场', false]]),
+  task('数据看板评审', '2027-01-08', '2027-01-08T15:00'),
+  task('续签域名', '2027-01-12', '2027-01-12T10:00'),
+  task('季度复盘', '2027-01-15'), task('报销差旅', '2027-01-20', '', 'month'), task('体检', '', '2027-01-23T08:30'),
+];
+const REPEAT = { '': '不重复', day: '每天', work: '每个工作日', week: '每周', month: '每月' };
+const dayOf = (t) => t.due || t.remind.slice(0, 10);
+const on = (k) => tasks.filter((t) => dayOf(t) === k).sort((a, b) => (a.remind.slice(11) || '99').localeCompare(b.remind.slice(11) || '99'));
+const late = () => tasks.filter((t) => dayOf(t) < TODAY).sort((a, b) => dayOf(a).localeCompare(dayOf(b)));
+const facts = (t) => [t.remind && (t.remind.slice(0, 10) === dayOf(t) ? '' : md(t.remind.slice(0, 10)) + ' ') + t.remind.slice(11) + ' 提醒', t.repeat && REPEAT[t.repeat], t.subs.length && `子任务 ${t.subs.filter((s) => s[1]).length}/${t.subs.length}`].filter(Boolean).join(' · ');
+
+let view = 'list', from = MONDAY, picked = tasks[1].id, adding = null, dragged = null, toastTimer;
+
+function move(t, to) {
+  const old = dayOf(t);
+  if (!to || to === old) return;
+  const before = { due: t.due, remind: t.remind };
+  if (t.remind.slice(0, 10) === old) t.remind = to + t.remind.slice(10); // 同一天的提醒跟着挪
+  if (t.due) t.due = to;
+  render();
+  say(`“${t.name}”挪到了 ${md(to)} ${wd(to)}`, () => Object.assign(t, before));
+}
+function finish(t) { const i = tasks.indexOf(t); tasks.splice(i, 1); render(); say(`完成了“${t.name}”`, () => tasks.splice(i, 0, t)); }
+function say(text, undo) {
+  $('toast').replaceChildren(el('span', '', text), button('', '撤销', () => { undo(); $('toast').hidden = true; render(); }));
+  $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 6000);
+}
+const drag = (e, t) => { e.draggable = true; e.ondragstart = (ev) => { dragged = t; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text', t.name); if ($('pop').matches(':popover-open')) $('pop').hidePopover(); }; e.ondragend = () => { dragged = null; }; return e; };
+const drop = (e, k) => { e.ondragover = (ev) => { if (dragged) { ev.preventDefault(); e.classList.add('over'); } }; e.ondragleave = (ev) => { if (!e.contains(ev.relatedTarget)) e.classList.remove('over'); }; e.ondrop = (ev) => { ev.preventDefault(); e.classList.remove('over'); if (dragged) move(dragged, k); }; return e; };
+/// 在某一天里直接写一个
+function field(k) {
+  const i = el('input', 'new'); i.placeholder = '新任务，回车保存'; i.setAttribute('aria-label', `新任务，定在 ${md(k)}`);
+  i.onclick = (e) => e.stopPropagation();
+  i.onkeydown = (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Escape') { adding = null; render(); }
+    if (e.key === 'Enter' && i.value.trim()) { const t = task(i.value.trim(), k); tasks.push(t); picked = t.id; adding = null; render(); }
+  };
+  i.onblur = () => { if (adding === k && !i.value.trim()) { adding = null; setTimeout(render); } };
+  setTimeout(() => i.isConnected && i.focus());
+  return i;
+}
+const add = (k) => { adding = k; render(); };
+
+// ---- 列表 ----
+function row(t, dated) {
+  const text = el('div', 'text', '', el('b', '', t.name)), f = facts(t);
+  if (dated) text.append(el('span', 'small red', md(dayOf(t)) + (f ? ' · ' : '')));
+  if (f) text.append(el('span', 'small', f));
+  const r = drag(el('div', 'card task' + (t.id === picked ? ' on' : ''), '', el('span', 'ball'), text, button('tick', '', () => finish(t), '完成 ' + t.name)), t);
+  r.onclick = () => { picked = t.id; render(); };
+  return r;
+}
+function group(k) {
+  const all = on(k), n = gap(TODAY, k), near = n < 7;
+  const h = el('h3', '', '', el('span', '', n === 0 ? '今天' : n === 1 ? '明天' : near ? wd(k) : md(k)), el('span', 'small', near ? md(k) + (n < 2 ? ' ' + wd(k) : '') : wd(k)));
+  h.append(button('add', '＋', () => add(k), `在 ${md(k)} 新建任务`));
+  const g = drop(el('section', 'group', '', h, ...all.map((t) => row(t))), k);
+  if (adding === k) g.append(field(k));
+  return g;
+}
+function list() {
+  const box = el('div'); box.id = 'list';
+  const old = late(), days = [...new Set(tasks.map(dayOf))].filter((k) => k >= TODAY).sort(), top = el('input', 'new');
+  top.placeholder = '＋ 新建任务，回车保存';
+  top.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing && top.value.trim()) { const t = task(top.value.trim(), TODAY); tasks.push(t); picked = t.id; render(); } };
+  box.append(top);
+  if (old.length) box.append(el('section', 'group', '', el('h3', 'red', '过了日期'), ...old.map((t) => row(t, true))));
+  box.append(...days.map(group));
+  return [box];
+}
+
+// ---- 日历 ----
+function chip(t, two) {
+  const b = drag(button('it' + (two ? ' two' : ''), '', (e) => show(t, e.currentTarget ?? b)), t);
+  if (t.remind && t.remind.slice(0, 10) === dayOf(t)) b.append(el('span', 't', t.remind.slice(11)));
+  b.append(t.name); b.title = t.name;
+  return b;
+}
+function calendar() {
+  const out = [], old = late();
+  if (old.length) out.push(el('div', 'late', '', el('span', 'small red', '过了日期'), ...old.map((t) => chip(t))));
+  const grid = el('div', 'card weeks', '', ...['一', '二', '三', '四', '五', '六', '日'].map((x) => el('div', 'wd', '周' + x)));
+  for (let i = 0; i < 28; i += 1) {
+    const k = plus(from, i), all = k < TODAY ? [] : on(k), room = 4 - (adding === k ? 1 : 0), shown = all.length > room ? all.slice(0, room - 1) : all;
+    const d = el('div', 'date', '', el('b', '', i === 0 || date(k).getDate() === 1 ? md(k) : String(date(k).getDate()))); d.firstChild.style.fontWeight = k === TODAY ? '' : 400;
+    const c = el('div', 'cell' + (i % 7 ? '' : ' first') + (k < TODAY ? ' past' : k === TODAY ? ' today' : ''), '', d, ...shown.map((t) => chip(t, all.length <= 2)));
+    if (shown.length < all.length) { const r = button('rest', `还有 ${all.length - shown.length} 个`, () => showDay(k, r)); c.append(r); }
+    if (k >= TODAY) { drop(c, k); c.append(button('add', '＋', () => add(k), `在 ${md(k)} 新建任务`)); c.onclick = () => add(k); }
+    if (adding === k) c.append(field(k));
+    grid.append(c);
+  }
+  return [...out, grid];
+}
+function pop(at, ...kids) {
+  const p = $('pop'), r = at.getBoundingClientRect();
+  p.replaceChildren(...kids.filter(Boolean));
+  if (!p.matches(':popover-open')) p.showPopover();
+  p.style.left = Math.max(8, Math.min(r.left, innerWidth - 292)) + 'px';
+  p.style.top = (r.bottom + 6 + p.offsetHeight > innerHeight ? Math.max(8, r.top - 6 - p.offsetHeight) : r.bottom + 6) + 'px';
+}
+const close = () => { if ($('pop').matches(':popover-open')) $('pop').hidePopover(); };
+function show(t, at) {
+  pop(at, el('b', '', t.name), facts(t) && el('div', 'small', facts(t)), dateLine(t),
+    el('div', 'acts', '', button('', '完成', () => { close(); finish(t); }), button('primary', '打开任务', () => { close(); picked = t.id; view = 'list'; render(); document.querySelector('.task.on')?.scrollIntoView({ block: 'center' }); })));
+}
+function showDay(k, at) { pop(at, el('b', '', `${md(k)} ${wd(k)}`), ...on(k).map((t) => chip(t))); }
+
+// ---- 右边 ----
+function line(name, input) { return el('label', 'line', name, input); }
+function dateLine(t) { const i = el('input'); i.type = 'date'; i.value = t.due; i.onchange = () => { if (!i.value) return; close(); if (t.due) move(t, i.value); else { t.due = i.value; render(); } }; return line('日期', i); }
+function detail() {
+  const t = tasks.find((x) => x.id === picked) ?? tasks.find((x) => dayOf(x) >= TODAY);
+  if (!t) return $('detail').replaceChildren();
+  picked = t.id;
+  const r = el('input'); r.type = 'datetime-local'; r.value = t.remind; r.onchange = () => { t.remind = r.value; render(); };
+  const s = el('select'); for (const [k, v] of Object.entries(REPEAT)) s.append(new Option(v, k, false, k === t.repeat)); s.onchange = () => { t.repeat = s.value; if (s.value && !t.due) t.due = TODAY; render(); };
+  $('detail').replaceChildren(el('h2', '', t.name), dateLine(t), line('提醒', r), line('重复', s), ...(t.subs.length ? [el('h3', '', '子任务'), ...t.subs.map(([n, d]) => el('div', 'sub' + (d ? ' done' : ''), n))] : []));
+}
+
+// ---- 外框 ----
+const SIDE = [['进行中', () => 3], ['等你处理', () => 1], ['已安排', () => tasks.length], ['稍后做', () => 2], ['已完成', () => 5], null, ['专注报表'], 'gap', ['设置']];
+function render() {
+  const top = $('list')?.scrollTop ?? 0;
+  $('nav').replaceChildren(...SIDE.map((x) => !x ? el('hr') : x === 'gap' ? el('span', 'gap') : el('div', x[0] === '已安排' ? 'on' : '', '', el('span', '', x[0]), el('span', 'n', x[1] ? String(x[1]()) : ''))));
+  $('win').className = 'win ' + view; $('detail').hidden = view !== 'list';
+  $('seg').replaceChildren(...[['list', '列表'], ['cal', '日历']].map(([v, n]) => { const b = button('', n, () => { view = v; adding = null; from = MONDAY; render(); }); b.setAttribute('aria-pressed', v === view); return b; }));
+  $('when').replaceChildren(...(view === 'list' ? [] : [
+    ...(from === MONDAY ? [] : [button('', '回到这周', () => { from = MONDAY; render(); }), button('step', '‹', () => { from = plus(from, -7); render(); }, '往前一周')]),
+    el('span', '', `${md(from)} – ${md(plus(from, 27))}`), button('step', '›', () => { from = plus(from, 7); render(); }, '往后一周')]));
+  $('body').replaceChildren(...(view === 'list' ? list() : calendar()));
+  if (view === 'list') { $('list').scrollTop = top; detail(); }
+}
+$('theme').onclick = () => { const h = document.documentElement, dark = h.dataset.theme !== 'dark'; h.dataset.theme = dark ? 'dark' : 'light'; $('theme').textContent = dark ? '看浅色' : '看深色'; };
+render();
+</script>
+</body>
+</html>

@@ -232,7 +232,7 @@ enum Days {
         if day == near(1) { return L("明天") }
         if day == near(-1) { return L("昨天") }
         guard let date = Engine.dayDate(day) else { return day }
-        return Dates.day(date, year: !Calendar.current.isDate(date, equalTo: now, toGranularity: .year))
+        return Dates.day(date, year: abs(date.timeIntervalSince(now)) > 180 * 86400) // 隔得远的写上年份
     }
 
     static func title(_ r: Repeat) -> String {
@@ -244,13 +244,22 @@ enum Days {
         }
     }
 
-    /// 今天 · 17:00 提醒 · 每周
-    static func plan(_ it: Item, now: Date) -> String {
+    /// 12 月 3 日 周三。中文里日期一直这么空着写，别的语言照各自的习惯
+    static func full(_ d: Date) -> String { Lang.current.isChinese ? Dates.day(d) + " " + Dates.weekday(d) : Dates.full(d) }
+
+    /// 过了日期，或者今天就截止
+    static func presses(_ it: Item, now: Date) -> Bool { it.lastDay.map { $0 < Engine.day(now) } ?? false || it.deadline == Engine.day(now) }
+
+    /// 明天 · 1 月 3 日截止 · 17:00 提醒 · 每周。就是今天的不写哪天；开始做了、有截止日期的，只写截止。
+    /// under：已经列在哪一天下面，那天也不写
+    static func plan(_ it: Item, now: Date, under: String? = nil, deadline: Bool = true) -> String {
         var parts: [String] = []
-        if let d = it.due { parts.append(name(d, now: now)) }
+        let today = Engine.day(now), starts = it.due.flatMap { $0 == under || $0 == today || it.deadline != nil && $0 < today ? nil : $0 }
+        if let d = starts { parts.append(name(d, now: now)) }
+        if deadline, let d = it.deadline { parts.append(L("{1}截止", name(d, now: now))) }
         if let r = it.remind {
             let day = Engine.day(r)
-            parts.append(L("{1} 提醒", (day == it.due ? "" : name(day, now: now) + " ") + clock(r)))
+            parts.append(L("{1} 提醒", (day == under ?? starts ?? today ? "" : name(day, now: now) + " ") + clock(r)))
         }
         if let r = it.repeats { parts.append(title(r)) }
         return parts.joined(separator: " · ")

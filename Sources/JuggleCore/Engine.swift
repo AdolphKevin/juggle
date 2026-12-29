@@ -18,8 +18,10 @@ public struct Item: Codable, Identifiable, Equatable {
     /// 名字是从哪个对话的标题来的；自己起过名就是 nil，不再跟着变
     public var titleFrom: String?
     public var subs: [Sub] = []
-    /// 2026-12-23 这样的日期
+    /// 哪天做，2026-12-23 这样的日期。要做好几天的，是从哪天开始
     public var due: String?
+    /// 最晚哪天做完。有它就一定有 due，而且不早于 due
+    public var deadline: String?
     /// 每月重复原定几号
     public var monthDay: Int?
     public var remind: Date?
@@ -50,6 +52,7 @@ public struct Item: Codable, Identifiable, Equatable {
         titleFrom = try c.decodeIfPresent(String.self, forKey: .titleFrom)
         subs = try c.decodeIfPresent([Sub].self, forKey: .subs) ?? []
         due = try c.decodeIfPresent(String.self, forKey: .due)
+        deadline = try c.decodeIfPresent(String.self, forKey: .deadline)
         monthDay = try c.decodeIfPresent(Int.self, forKey: .monthDay)
         remind = try c.decodeIfPresent(Date.self, forKey: .remind)
         reminded = try c.decodeIfPresent(Int.self, forKey: .reminded) ?? 0
@@ -62,6 +65,33 @@ public struct Item: Codable, Identifiable, Equatable {
 // 只读旧存盘。旧版把对话所在目录也写进了任务，它并没有接管那个目录。
 private struct LegacyItemFlag: Decodable {
     let unsorted: Bool?
+}
+
+public extension Item {
+    /// 最晚做到哪天
+    var lastDay: String? { deadline ?? due }
+
+    /// 没定日期的，定成当天
+    func today(_ now: Date) -> Item {
+        guard due == nil else { return self }
+        var it = self
+        it.due = Engine.day(now)
+        it.monthDay = it.due.flatMap { Int($0.suffix(2)) }
+        return it
+    }
+}
+
+/// 归到别的任务下之前是什么样，用来撤销
+public struct Tucked {
+    struct Talk { let id: String, item: UUID?, sub: UUID? }
+    public let item: Item
+    let active: Bool, index: Int
+    public let parent: Item
+    let parentActive: Bool, parentIndex: Int
+    /// 归过去之后，那边是什么样。撤销时还是这样的才改回去
+    var after: Item
+    let talks: [Talk]
+    let wasTail: Bool, parentCounted: Bool
 }
 
 /// 已经结束的一件事，一直留着：最近几天的能恢复，更早的在报表里还认得出名字
@@ -147,6 +177,8 @@ public struct State: Codable, Equatable {
     public var later: [Item] = []
     /// 已经按哪一天归过位：定在这天及以前的，到日子时都放进过进行中
     public var arrangedOn: String?
+    /// 以前建任务不带日期。升级上来的，把手上没日期的补成当天，只补一次
+    public var dated = true
     public var phase: Phase = .between
     /// 当前专注；到下一轮开始前都保留着，用来问“做到哪了”
     public var mainID: UUID?
@@ -220,6 +252,7 @@ public struct State: Codable, Equatable {
         items = try get(.items, [])
         later = try get(.later, [])
         arrangedOn = try c.decodeIfPresent(String.self, forKey: .arrangedOn)
+        dated = try get(.dated, false)
         phase = try get(.phase, .between)
         mainTalk = try c.decodeIfPresent(UUID.self, forKey: .mainTalk)
         mainID = try c.decodeIfPresent(UUID.self, forKey: .mainID)
@@ -364,11 +397,12 @@ public final class Engine {
 
     // MARK: 进行中的事
 
+    /// 放进进行中的，没定日期就是当天做；到第二天还没做完，就过了日期
     @discardableResult
     public func addItem(_ name: String, at now: Date = Date()) -> UUID? {
         let name = name.trimmed
         guard !name.isEmpty else { return nil }
-        let item = Item(name: name, at: look(now))
+        let item = Item(name: name, at: look(now)).today(now)
         state.items.append(item)
         claimByName()
         return item.id
@@ -464,9 +498,11 @@ public final class Engine {
 
     /// 还没完，放回进行中
     public func reopen(_ id: UUID, at now: Date = Date()) {
-        let sessions = state.done.last { $0.id == id }?.sessions ?? []
+        let was = state.done.last { $0.id == id }, sessions = was?.sessions ?? []
         guard item(id) == nil, var it = undone(id) else { return }
         it.placedAt = now
+        // 前几天做完的又拿回来，是今天接着做，不算过了日期
+        if let was, Self.day(was.at) < Self.day(now), isLate(it, now), it.repeats == nil { (it.due, it.deadline) = (nil, nil); it = it.today(now) }
         state.items.append(it)
         for t in state.talks where sessions.contains(t.id) && owner(session: t.id, dir: t.dir) == nil { state.sessionItem[t.id] = id }
         see(id, now)
@@ -929,7 +965,7 @@ public final class Engine {
 
     public func standAlone(session: String, at now: Date = Date()) {
         guard let t = state.talks.first(where: { $0.id == session }), owner(of: t) != nil else { return }
-        var it = Item(name: t.name.isEmpty ? L("没有标题的对话") : t.name.shortName, at: look(now))
+        var it = Item(name: t.name.isEmpty ? L("没有标题的对话") : t.name.shortName, at: look(now)).today(now)
         it.titleFrom = session
         state.items.append(it)
         move(session: session, to: it.id, at: now)
@@ -938,7 +974,8 @@ public final class Engine {
     /// 对话没有归属，就单独建一个任务。同一目录的新对话各算各的。
     private func adopt(_ session: String, _ dir: String, _ at: Date) -> UUID? {
         guard !dir.isEmpty, !state.ignoredDirs.contains(dir), let t = state.talks.first(where: { $0.id == session }) else { return nil }
-        var it = Item(name: t.name.isEmpty ? (dir as NSString).lastPathComponent : t.name.shortName, at: look(at))
+        let place = dir == "/" ? L("没有标题的对话") : (dir as NSString).lastPathComponent
+        var it = Item(name: t.name.isEmpty ? place : t.name.shortName, at: look(at)).today(at)
         it.titleFrom = session
         state.items.append(it)
         claim(session: session, to: it.id)
@@ -962,16 +999,22 @@ public final class Engine {
     }
 
     /// 归到另一个任务下，成为它的子任务。专注过的时间、对话、自己的子任务都跟过去；正专注着它，计时不停。
-    /// withDirs：以后在它的目录里新开的对话也算那个任务
-    public func tuck(_ id: UUID, under parent: UUID, withDirs: Bool = false, at now: Date = Date()) {
-        guard id != parent, task(parent) != nil, task(id) != nil else { return }
+    /// withDirs：以后在它的目录里新开的对话也算那个任务。返回的拿去撤销
+    @discardableResult
+    public func tuck(_ id: UUID, under parent: UUID, withDirs: Bool = false, at now: Date = Date()) -> Tucked? {
+        guard id != parent, let before = task(parent), task(id) != nil else { return nil }
         if state.mainID == id { split(now) } // 先把正在算的记到它头上，再一起带走
         let it = task(id)!, mine = talks(of: id)
         let dirs = withDirs ? it.dirs + availableDirs(id) : []
+        var undo = Tucked(item: it, active: item(id) != nil, index: (item(id) != nil ? state.items : state.later).firstIndex { $0.id == id }!,
+                          parent: before, parentActive: item(parent) != nil, parentIndex: (item(parent) != nil ? state.items : state.later).firstIndex { $0.id == parent }!, after: before,
+                          talks: mine.map { .init(id: $0.id, item: state.sessionItem[$0.id], sub: state.sessionSub[$0.id]) },
+                          wasTail: state.tailID == id, parentCounted: state.mainsThisClock.contains(parent))
         if item(id) != nil { bringIn(parent, at: now) }
         // 编号照旧：另一台设备上还记在它名下的时间，也找得到新的去处
         var sub = Sub(id: id, name: it.name)
         sub.titleFrom = it.titleFrom
+        sub.was = Origin(it, later: item(id) == nil)
         for i in state.focuses.indices where state.focuses[i].item == id {
             state.focuses[i].item = parent
             state.focuses[i].sub = state.focuses[i].sub ?? id
@@ -996,6 +1039,82 @@ public final class Engine {
         }
         state.items.removeAll { $0.id == id }
         state.later.removeAll { $0.id == id }
+        undo.after = task(parent)!
+        return undo
+    }
+
+    /// 撤销归类：时间、对话、子任务都回到它自己名下，归过去之后新增的也算它的。那边改过的不动；那边已经做完或删掉了，就不撤
+    public func untuck(_ t: Tucked) {
+        let id = t.item.id, parent = t.parent.id
+        guard task(id) == nil, let now = task(parent), let sub = now.subs.first(where: { $0.id == id }) else { return }
+        let own = Set(t.item.subs.map(\.id))
+
+        var it = t.item
+        it.subs = now.subs.filter { own.contains($0.id) }
+        (it.name, it.titleFrom) = (sub.name, sub.titleFrom)
+        edit(parent) { p in
+            p.subs.removeAll { $0.id == id || own.contains($0.id) }
+            p.dirs.removeAll { t.after.dirs.contains($0) && !t.parent.dirs.contains($0) }
+            if p.note == t.after.note { p.note = t.parent.note }
+            if p.seenAt == t.after.seenAt { p.seenAt = t.parent.seenAt }
+            if p.due == t.after.due, p.deadline == t.after.deadline { (p.due, p.monthDay) = (t.parent.due, t.parent.monthDay) }
+        }
+        if t.active { state.items.insert(it, at: min(t.index, state.items.count)) } else { state.later.insert(it, at: min(t.index, state.later.count)) }
+
+        carry(id, own, from: parent, talks: t.talks, tail: t.wasTail, counted: t.parentCounted)
+        if !t.parentActive, ![state.mainID, state.nextID].contains(parent), let i = state.items.firstIndex(where: { $0.id == parent }) {
+            var p = state.items.remove(at: i)
+            p.placedAt = t.parent.placedAt
+            state.later.insert(p, at: min(t.parentIndex, state.later.count))
+        }
+    }
+
+    /// 子任务拿出来，单独算一个任务，时间和对话都带走。原来就是任务、后来归过来的，日期、提醒、备注、目录、自己的子任务也照原样回来
+    public func standAlone(_ id: UUID, from parent: UUID, at now: Date = Date()) {
+        guard task(id) == nil, let from = task(parent), let sub = from.subs.first(where: { $0.id == id }), !sub.done, sub.suggestedBy == nil else { return }
+        release(parent, id, unbind: false) // 派出去还没开始的，先收回来
+        let own = Set(sub.was?.item.subs.map(\.id) ?? [])
+        let new = Item(id: id, name: sub.name, at: look(now)), active = item(parent) != nil
+        var it = sub.was?.item ?? (active ? new.today(now) : new)
+        it.subs = from.subs.filter { own.contains($0.id) }
+        (it.name, it.titleFrom) = (sub.name, sub.titleFrom)
+        it.placedAt = now
+        it.seenAt = max(it.seenAt, from.seenAt)
+        if it.reminded == 0, let at = it.remind, at <= now { it.reminded = 2 } // 归在别处时已经过点的，不补响
+        it.dirs.removeAll { d in open.contains { $0.id != parent && $0.dirs.contains(d) } } // 目录后来归了别的任务
+        edit(parent) { p in
+            p.subs.removeAll { $0.id == id || own.contains($0.id) }
+            p.dirs.removeAll(where: it.dirs.contains)
+            if !it.note.isEmpty { p.note = p.note == it.note ? "" : p.note.hasSuffix("；" + it.note) ? String(p.note.dropLast(it.note.count + 1)) : p.note }
+        }
+        if sub.was?.later ?? !active || isAhead(it, now) { state.later.append(it) } else { state.items.append(it) }
+        carry(id, own, from: parent)
+        if state.mainID == id || state.nextID == id { bringIn(id, at: now) }
+    }
+
+    /// 从 parent 名下拿出来之后，把它的时间、对话和当前专注都改到它自己名下。own：跟着一起走的子任务
+    private func carry(_ id: UUID, _ own: Set<UUID>, from parent: UUID, talks: [Tucked.Talk] = [], tail: Bool = false, counted: Bool = false) {
+        func back(_ s: UUID?) -> Bool { s == id || s.map(own.contains) ?? false }
+        func inner(_ s: UUID?) -> UUID? { s == id ? nil : s }
+        for i in state.focuses.indices where state.focuses[i].item == parent && back(state.focuses[i].sub) {
+            (state.focuses[i].item, state.focuses[i].sub) = (id, inner(state.focuses[i].sub))
+        }
+        let was = Dictionary(talks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for (s, item) in state.sessionItem where item == parent && back(state.sessionSub[s]) {
+            let sub = state.sessionSub[s]
+            state.sessionItem[s] = was[s].map(\.item) ?? id
+            state.sessionSub[s] = was[s].map(\.sub) ?? inner(sub)
+        }
+        for (k, h) in state.hands where h.item == parent && back(h.sub) { state.hands[k]!.item = id }
+        if state.mainID == parent, back(state.mainSubID) { (state.mainID, state.mainSubID) = (id, inner(state.mainSubID)) }
+        if state.nextID == parent, back(state.nextSubID) { (state.nextID, state.nextSubID) = (id, inner(state.nextSubID)) }
+        if tail, state.tailID == parent { state.tailID = id }
+        // 这一轮里专注过的是它，不是那边
+        func focused(_ x: UUID) -> Bool { state.mainID == x || state.focuses.contains { $0.item == x && $0.round == state.round } }
+        if state.mainsThisClock.contains(parent), focused(id) {
+            if !state.mainsThisClock.contains(id) { state.mainsThisClock.append(id) }
+            if !counted, !focused(parent) { state.mainsThisClock.removeAll { $0 == parent } }
+        }
     }
 
     /// 以后在它的目录里说话，都不算任务。它自己也删掉

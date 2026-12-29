@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private(set) var clockPanel: FloatingPanel!
     private(set) var capturePanel: FloatingPanel?
     private(set) var returnPanel: FloatingPanel?
+    private(set) var remindPanel: FloatingPanel!
     private(set) var tasksWindow: NSWindow?
     private(set) var hotKey: HotKey!
     private var bag = Set<AnyCancellable>()
@@ -59,6 +60,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         clockPanel.becomesKeyOnlyIfNeeded = true
         clockPanel.onCancel = { [weak self] in self?.hideClock() }
 
+        remindPanel = FloatingPanel(ReminderView(model: model))
+        remindPanel.acceptsKeys = false
+
         hotKey = HotKey { [weak self] in self?.hotKeyPressed() }
         hotKey.$current.combineLatest(hotKey.$problem).sink { [weak self] now, problem in
             self?.model.hotKeyLabel = problem?.isAbout(now) == true ? L("{1}（被占用）", now.label) : now.label
@@ -66,10 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
         model.showTasks = { [weak self] in self?.showPanel() }
         model.onEvent = { [weak self] in self?.handle($0) }
-        model.onRemind = { [weak self] quiet in
-            if !quiet { Chime.play(.restEnd) }
-            if self?.capturePanel == nil { self?.showClock(auto: true) }
-        }
+        model.onRemind = { quiet in if !quiet { Chime.play(.restEnd) } }
         // 面板没开着时，要说的话单独弹一下
         model.$notice.receive(on: RunLoop.main).sink { [weak self] text in
             guard let self, let text, self.tasksWindow?.isVisible != true else { return }
@@ -80,8 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             NSApp.activate(ignoringOtherApps: true)
             a.runModal()
         }.store(in: &bag)
-        model.seconds.sink { [weak self] _ in self?.refreshBar() }.store(in: &bag)
-        model.objectWillChange.receive(on: RunLoop.main).sink { [weak self] in self?.refreshBar() }.store(in: &bag)
+        model.seconds.sink { [weak self] _ in self?.refreshBar(); self?.placeReminders() }.store(in: &bag)
+        model.objectWillChange.receive(on: RunLoop.main).sink { [weak self] in self?.refreshBar(); self?.placeReminders() }.store(in: &bag)
         refreshBar()
         model.startTicking()
 
@@ -107,7 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     #if SELFTEST
     /// 这几段不抢正在用电脑的人的键盘
-    private static let staysBack = ["agents", "look", "looks", "timeup", "report", "reportnew", "langs", "update"].contains(ProcessInfo.processInfo.environment["JG_PART"])
+    private static let staysBack = ["agents", "look", "looks", "timeup", "report", "reportnew", "plan", "langs", "update"].contains(ProcessInfo.processInfo.environment["JG_PART"])
     #endif
 
     // MARK: 菜单栏
@@ -158,6 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         foldTimer?.invalidate()
         let (point, screen) = barAnchor()
         clockPanel.show(topCenter: point, in: screen, takeKey: !auto)
+        placeReminders()
         if auto { scheduleFold() }
     }
 
@@ -175,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         guard clockPanel.isVisible else { return }
         clockPanel.makeFirstResponder(nil)
         clockPanel.orderOut(nil)
+        placeReminders()
         if model.engine.canUndoRemove { model.act { $0.forgetRemoved() } }
     }
 
@@ -223,6 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         returnPanel = panel
         let (point, screen) = barAnchor()
         panel.show(topCenter: point, in: screen, takeKey: false)
+        placeReminders()
         toastTimer = Timer.scheduledTimer(withTimeInterval: 6, repeats: false) { [weak self] _ in self?.closeReturn() }
     }
 
@@ -230,6 +234,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         toastTimer?.invalidate()
         returnPanel?.orderOut(nil)
         returnPanel = nil
+    }
+
+    // MARK: 到点的提醒
+
+    /// 挂在菜单栏下面，专注时也一样。不抢键盘，点了知道了才收。小窗里也列着，和小窗、“回到”占同一个位置，它们开着时先让开
+    private func placeReminders() {
+        guard !model.engine.ringing.isEmpty, !clockPanel.isVisible, returnPanel == nil else { remindPanel.orderOut(nil); return }
+        guard !remindPanel.isVisible else { return }
+        let (point, screen) = barAnchor()
+        remindPanel.show(topCenter: point, in: screen, takeKey: false)
     }
 
     // MARK: 时间到

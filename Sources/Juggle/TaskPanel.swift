@@ -52,12 +52,16 @@ struct TaskPanelView: View {
         HStack(spacing: 0) {
             sidebar(lists).frame(width: Lang.current.isCompact ? 176 : 196)
             VStack(spacing: 0) {
-                switch section {
-                case .settings: SettingsView(model: model, updater: updater, hotKey: hotKey)
-                case .report:
-                    Timed(model: model, read: { model.now }) { ReportView(model: model, open: reveal, now: $0).id(Lang.current) }
-                default: list(lists[section] ?? [], selected?.id).id(Lang.current)
+                Group {
+                    switch section {
+                    case .settings: SettingsView(model: model, updater: updater, hotKey: hotKey)
+                    case .report:
+                        Timed(model: model, read: { model.now }) { ReportView(model: model, open: reveal, now: $0).id(Lang.current) }
+                    case .plan: ScheduleView(model: model, selected: selected?.id) { picked = $0 }.id(Lang.current)
+                    default: list(lists[section] ?? [], selected?.id).id(Lang.current)
+                    }
                 }
+                .overlay(alignment: .bottomLeading) { UndoBar(model: model).padding(.horizontal, 18) }
                 dock.padding(.horizontal, 18).padding(.bottom, 16).padding(.top, 8) // 改设置时也看得到专注在哪
             }
             .frame(minWidth: 340, maxWidth: .infinity).probe("middle")
@@ -77,9 +81,8 @@ struct TaskPanelView: View {
     private var taskLists: [Section: [Item]] {
         let current = e.sortedItems
         let waiting = (current + s.later).filter { if case .waiting = e.status($0.id) { return true }; return false }
-        let groups = Dictionary(grouping: s.later) { e.isAhead($0, model.now) }
-        let planned = (groups[true] ?? []).sorted { $0.due! < $1.due! }
-        let later = groups[false] ?? []
+        let planned = e.scheduled(model.now).map(\.item) // 今天的、过了日期的，同时也在进行中
+        let later = s.later.filter { !e.isAhead($0, model.now) }
         let done = e.doneByDay(model.now).flatMap { $0.items.map(\.item) }
         return [.now: current, .wait: waiting, .plan: planned, .later: later, .done: done]
     }
@@ -128,6 +131,7 @@ struct TaskPanelView: View {
     private func reveal(_ id: UUID) {
         picked = id
         model.section = e.item(id) != nil ? .now : e.task(id).map { e.isAhead($0, model.now) ? .plan : .later } ?? .done
+        if model.section == .plan { model.schedule.kind = .list }
     }
 
     private func list(_ all: [Item], _ selected: UUID?) -> some View {
@@ -142,7 +146,7 @@ struct TaskPanelView: View {
                 Text(section.title).font(.system(size: 21, weight: .semibold))
                 stats
                 if section != .done {
-                    TextField("＋ " + (section == .later ? L("记下以后做的，回车保存") : section == .plan ? L("新建任务，先定在明天，回车保存") : L("新建任务，回车保存")), text: $draft)
+                    TextField("＋ " + (section == .later ? L("记下以后做的，回车保存") : L("新建任务，回车保存")), text: $draft)
                         .textFieldStyle(.plain).padding(.horizontal, 12).frame(height: 38)
                         .card()
                         .onSubmit(add).probe("newTask")
@@ -158,17 +162,17 @@ struct TaskPanelView: View {
                                 TaskCard(model: model, item: d.item, done: true, doneAt: d.at, on: d.id == selected) { picked = d.id }.probe("card." + d.item.name)
                             }
                         }
-                        if days.isEmpty { empty(L("最近 7 天还没有完成的任务"), L("完成的任务按日期列在这里")) }
+                        if days.isEmpty { EmptyNote(section: section, text: L("最近 7 天还没有完成的任务"), hint: L("完成的任务按日期列在这里")) }
                     } else {
                         ForEach(all) { it in
-                            TaskCard(model: model, item: it, done: false, on: it.id == selected) { picked = it.id }
+                            TaskCard(model: model, item: it, done: false, on: it.id == selected, tucks: true) { picked = it.id }
+                                .drags(it).probe("card." + it.name)
                         }
                         if all.isEmpty {
                             switch section {
-                            case .wait: empty(L("没有任务在等你"), L("Agent 停下来等你处理时，会出现在这里"))
-                            case .plan: empty(L("还没有已安排的任务"), L("定在今天之后的放在这里，到了那天自己回到进行中"))
-                            case .later: empty(L("没有稍后做的任务"), L("不急的先记在这里"))
-                            default: empty(L("手上还没有任务"), L("在上面写一个，回车就加进来"))
+                            case .wait: EmptyNote(section: section, text: L("没有任务在等你"), hint: L("Agent 停下来等你处理时，会出现在这里"))
+                            case .later: EmptyNote(section: section, text: L("没有稍后做的任务"), hint: L("不急的先记在这里"))
+                            default: EmptyNote(section: section, text: L("手上还没有任务"), hint: L("在上面写一个，回车就加进来"))
                             }
                         }
                     }
@@ -176,17 +180,6 @@ struct TaskPanelView: View {
             }
             .padding(18)
         }
-    }
-
-    /// 这一类是空的：说清楚为什么空，什么会出现在这里
-    private func empty(_ text: String, _ hint: String) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: section.icon.name).font(.system(size: 24)).foregroundStyle(section.icon.color)
-                .frame(width: 60, height: 60).background(section.icon.color.opacity(0.10), in: Circle()).padding(.bottom, 8).accessibilityHidden(true)
-            Text(text).font(.system(size: 15, weight: .medium))
-            Text(hint).font(.system(size: 12)).foregroundStyle(Look.dim)
-        }
-        .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 88).padding(.bottom, 24).probe("empty")
     }
 
     private func add() {
@@ -199,7 +192,6 @@ struct TaskPanelView: View {
                 picked = e.state.later.last?.id
             } else {
                 picked = e.addItem(name)
-                if section == .plan, let picked { e.setDue(picked, Engine.day(Calendar.current.date(byAdding: .day, value: 1, to: Date())!)) }
             }
         }
         if section == .wait { model.section = .now }
@@ -285,7 +277,7 @@ struct TaskPanelView: View {
     // MARK: 右边
 
     @ViewBuilder private func detail(_ shown: Item?) -> some View {
-        if section == .report {
+        if section == .report || section == .plan && model.schedule.kind == .calendar {
             EmptyView()
         } else if section == .settings {
             column(AgentSettings(model: model))
@@ -308,6 +300,10 @@ struct TaskCard: View {
     let done: Bool
     var doneAt: Date?
     let on: Bool
+    /// 在“已安排”里列在哪一天下面
+    var under: String?
+    /// 别的任务拖上来，就归到它下面。按天列着时，拖是改日期，不收
+    var tucks = false
     var pick: () -> Void
 
     @SwiftUI.State private var renaming = false
@@ -317,12 +313,18 @@ struct TaskCard: View {
     private var e: Engine { model.engine }
 
     var body: some View {
+        // 按天列着时，还没到日子、也没有 AI 在动的，不用再写一遍“已安排”
+        let still = under != nil && e.isAhead(item, model.now) && e.status(item.id) == nil
         HStack(spacing: 6) {
             if !done { FocusButton(model: model, item: item, near: hovering, say: $hint).probe("play." + item.name) }
             VStack(alignment: .leading, spacing: 3) {
                 EditableName(name: item.name, size: 14, struck: done, editing: $renaming) { n in model.act { $0.rename(item.id, to: n) } }
-                TaskLine(model: model, item: item, done: done, doneAt: doneAt).explained(by: hint)
-                record
+                if still {
+                    record.explained(by: hint)
+                } else {
+                    TaskLine(model: model, item: item, done: done, doneAt: doneAt).explained(by: hint)
+                    record
+                }
             }
             Spacer(minLength: 0)
             TaskActions(model: model, item: item, done: done, say: $hint)
@@ -333,13 +335,12 @@ struct TaskCard: View {
         .onHover { hovering = $0 }
         .onTapGesture(perform: pick)
         .contextMenu { TaskMenu(model: model, item: item, rename: { renaming = true }, stay: pick) }
+        .modifier(TuckTarget(model: model, item: item, on: tucks, say: $hint, then: pick))
     }
-
-    private var isDue: Bool { !done && item.due.map { $0 <= Engine.day(model.now) } ?? false }
 
     /// 番茄钟、子任务做了几个、日期
     private var record: some View {
-        let plan = Days.plan(item, now: model.now)
+        let plan = Days.plan(item, now: model.now, under: under)
         let real = item.subs.filter { $0.suggestedBy == nil }
         let live = model.state.mainID == item.id && model.state.countingFrom != nil && model.state.insertion == nil
         return Timed(model: model, active: live, read: { e.dials(item, now: model.now) }) { dials in
@@ -352,7 +353,7 @@ struct TaskCard: View {
                     .frame(height: dials.isEmpty ? 0 : 13)
                     Text(real.isEmpty ? "" : L("子任务 {1}/{2}", real.filter(\.done).count, real.count))
                         .foregroundStyle(Look.dim).fixedSize()
-                    Text(plan).foregroundStyle(isDue ? Look.red : Look.dim).minimumScaleFactor(0.8)
+                    Text(plan).foregroundStyle(!done && Days.presses(item, now: model.now) ? Look.red : Look.dim).minimumScaleFactor(0.8)
                 }
                 .font(.system(size: 12)).monospacedDigit().lineLimit(1)
             }
@@ -474,6 +475,23 @@ extension AppModel {
 }
 
 // MARK: - 小零件
+
+/// 这一类是空的：说清楚为什么空，什么会出现在这里
+struct EmptyNote: View {
+    let section: TaskPanelView.Section
+    let text: String
+    let hint: String
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: section.icon.name).font(.system(size: 24)).foregroundStyle(section.icon.color)
+                .frame(width: 60, height: 60).background(section.icon.color.opacity(0.10), in: Circle()).padding(.bottom, 8).accessibilityHidden(true)
+            Text(text).font(.system(size: 15, weight: .medium))
+            Text(hint).font(.system(size: 12)).foregroundStyle(Look.dim)
+        }
+        .multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.top, 88).padding(.bottom, 24).probe("empty")
+    }
+}
 
 /// 平时是文字，改名时变输入框：回车保存，Esc 或点别处取消
 struct EditableName: View {

@@ -19,7 +19,7 @@ public struct SharedTask: Codable, Identifiable, Equatable {
     /// 在哪一栏、什么时候放进去的
     public struct Spot: Codable, Equatable { public var place: Place; public var at: Date }
     /// 定在哪天、怎么重复。改一样往往牵动另一样，所以一起算
-    public struct Plan: Codable, Equatable { public var due: String?; public var monthDay: Int?; public var repeats: Repeat? }
+    public struct Plan: Codable, Equatable { public var due: String?; public var deadline: String?; public var monthDay: Int?; public var repeats: Repeat? }
     public struct Bell: Codable, Equatable { public var at: Date?; public var stage: Int }
 
     public var id: UUID
@@ -372,22 +372,23 @@ public extension Engine {
         let wasDone = Dictionary(state.done.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let mine = Dictionary((open + state.done.map(\.item)).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let subs = Dictionary(mine.values.flatMap(\.subs).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let later = Set(state.later.map(\.id))
 
         /// 目录、派给哪个 Agent 这些只有这台设备知道，照旧留着
         func item(_ t: SharedTask) -> Item {
-            var it = mine[t.id] ?? Item(id: t.id, name: t.name, at: t.spot.at)
+            var it = mine[t.id] ?? subs[t.id]?.was?.item ?? Item(id: t.id, name: t.name, at: t.spot.at) // 在别处收回来的，目录还照原样
             if it.name != t.name { it.titleFrom = nil } // 在别处改过名，就不再跟着对话标题变
             it.name = t.name
             it.note = t.note
             it.seenAt = t.seenAt
             it.editedAt = t.editedAt
             if t.spot.place != .done { it.placedAt = t.spot.at }
-            (it.due, it.monthDay, it.repeats) = (t.plan.due, t.plan.monthDay, t.plan.repeats)
+            (it.due, it.deadline, it.monthDay, it.repeats) = (t.plan.due, t.plan.deadline, t.plan.monthDay, t.plan.repeats)
             (it.remind, it.reminded) = (t.bell.at, t.bell.stage)
             it.color = t.color
             it.subs = t.subs.map { s in
                 var sub = subs[s.id] ?? Sub(id: s.id, name: s.name)
-                if subs[s.id] == nil { sub.titleFrom = mine[s.id]?.titleFrom } // 在别处归过来的
+                if subs[s.id] == nil, let was = mine[s.id] { (sub.titleFrom, sub.was) = (was.titleFrom, Origin(was, later: later.contains(was.id))) } // 在别处归过来的
                 if sub.name != s.name { sub.titleFrom = nil }
                 if s.done { sub.queuedDir = nil; sub.handedTo = nil }
                 (sub.name, sub.done, sub.suggestedBy) = (s.name, s.done, s.suggestedBy)
@@ -443,7 +444,7 @@ extension Talk {
 extension SharedTask {
     init(_ it: Item, _ spot: Spot, next: UUID? = nil) {
         self.init(id: it.id, name: it.name, note: it.note, spot: spot,
-                  plan: Plan(due: it.due, monthDay: it.monthDay, repeats: it.repeats), bell: Bell(at: it.remind, stage: it.reminded),
+                  plan: Plan(due: it.due, deadline: it.deadline, monthDay: it.monthDay, repeats: it.repeats), bell: Bell(at: it.remind, stage: it.reminded),
                   subs: it.subs.map { SharedSub(id: $0.id, name: $0.name, done: $0.done, suggestedBy: $0.suggestedBy) },
                   nextTask: next, color: it.color, seenAt: it.seenAt, editedAt: it.editedAt)
     }

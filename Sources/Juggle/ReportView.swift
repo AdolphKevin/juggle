@@ -93,18 +93,7 @@ struct ReportView: View {
         func turn(_ d: Date) { model.report.day = d >= today ? nil : d; model.report.all = false }
         return HStack(spacing: 14) {
             Text(L("专注报表")).font(.system(size: 21, weight: .semibold)).fixedSize()
-            HStack(spacing: 0) {
-                ForEach(ReportPage.Span.allCases, id: \.self) { x in
-                    Button { model.report.span = x; model.report.all = false } label: {
-                        Text(x.title).fontWeight(page.span == x ? .semibold : .regular).fixedSize()
-                            .padding(.horizontal, 12).padding(.vertical, 4)
-                            .background { if page.span == x { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Look.segment).shadow(color: .black.opacity(0.12), radius: 1.5, y: 1) } }
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).accessibilityAddTraits(page.span == x ? .isSelected : []).probe("report.\(x)")
-                }
-            }
-            .padding(2).inset(Look.chip)
+            Segments(all: ReportPage.Span.allCases, on: page.span, title: \.title, tag: "report.") { model.report.span = $0; model.report.all = false }
             Spacer(minLength: 0)
             if page.span == .month {
                 Text("\(Dates.day(from)) – \(Dates.day(last))").monospacedDigit().fixedSize()
@@ -114,21 +103,16 @@ struct ReportView: View {
                     ForEach(0..<3, id: \.self) { short in
                         HStack(spacing: 6) {
                             if !now { Button(short == 2 ? (isDay ? L("今天") : L("本周")) : isDay ? L("回到今天") : L("回到本周")) { turn(today) }.buttonStyle(PanelButton()).probe("report.home") }
-                            step("chevron.left", isDay ? L("前一天") : L("前一周"), off: from <= since) { turn(plus(day, isDay ? -1 : -7)) }.probe("report.back")
+                            StepButton(icon: "chevron.left", hint: isDay ? L("前一天") : L("前一周"), off: from <= since) { turn(plus(day, isDay ? -1 : -7)) }.probe("report.back")
                             (Text(short == 0 ? called(from, now) : "").fontWeight(.semibold) + Text(isDay ? Words.full(day) : "\(Dates.day(from)) – \(Dates.day(last))"))
                                 .monospacedDigit().fixedSize().probe("report.when")
-                            step("chevron.right", isDay ? L("后一天") : L("后一周"), off: now) { turn(plus(day, isDay ? 1 : 7)) }.probe("report.next")
+                            StepButton(icon: "chevron.right", hint: isDay ? L("后一天") : L("后一周"), off: now) { turn(plus(day, isDay ? 1 : 7)) }.probe("report.next")
                         }
                     }
                 }
                 .layoutPriority(1)
             }
         }
-    }
-
-    private func step(_ icon: String, _ hint: String, off: Bool, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: 11, weight: .semibold)).frame(width: 26, height: 26).inset(Look.chip).contentShape(Rectangle()) }
-            .buttonStyle(.plain).disabled(off).opacity(off ? 0.35 : 1).help(hint).accessibilityLabel(hint)
     }
 
     private func called(_ from: Date, _ now: Bool) -> String {
@@ -816,8 +800,7 @@ private enum Words {
         return "\(c.hour!):" + String(format: "%02d", c.minute!)
     }
 
-    /// 12 月 3 日 周三。中文里日期一直这么空着写，别的语言照各自的习惯
-    static func full(_ d: Date) -> String { Lang.current.isChinese ? Dates.day(d) + " " + Dates.weekday(d) : Dates.full(d) }
+    static func full(_ d: Date) -> String { Days.full(d) }
 
     /// 3 点到 4 点，中文说上午下午，别的写 15:00–16:00
     static func hour(_ h: Int) -> String {

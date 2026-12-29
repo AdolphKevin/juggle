@@ -23,6 +23,10 @@ final class AppModel: ObservableObject {
     @Published var section = TaskPanelView.Section.now
     /// 专注报表翻到了哪里
     @Published var report = ReportPage()
+    /// 已安排是看列表还是看日历，日历翻到了哪里
+    @Published var schedule = SchedulePage()
+    /// 任务面板底下那句“……挪到了……”
+    @Published var undo: Undo?
     var onEvent: (EngineEvent) -> Void = { _ in }
     /// 有提醒到点了；quiet：同一刻已经响过铃
     var onRemind: (_ quiet: Bool) -> Void = { _ in }
@@ -192,6 +196,15 @@ final class AppModel: ObservableObject {
         act { $0.release(item.id, sub.id) }
     }
 
+    /// 子任务拿出来，单独算一个任务
+    func standAlone(_ item: Item, _ sub: Sub) {
+        cancelLaunch(sub)
+        Waiting.unclaim(sub.id)
+        act { $0.standAlone(sub.id, from: item.id) }
+        guard engine.task(sub.id) != nil else { return }
+        offerUndo(L("“{1}”单独算一个任务了", sub.name)) { $0.tuck(sub.id, under: item.id) }
+    }
+
     func queue(_ item: Item, _ sub: Sub, dir: String) {
         cancelLaunch(sub)
         Waiting.unclaim(sub.id)
@@ -265,8 +278,8 @@ final class AppModel: ObservableObject {
         return m < 60 ? L("{1} 分钟", m) : m % 60 == 0 ? L("{1} 小时", m / 60) : L("{1} 小时 {2} 分", m / 60, m % 60)
     }
 
-    /// 专注时到点的提醒先不弹，只在这里露一下
-    var barTitle: String { phaseTitle + (engine.heldReminders(now) > 0 ? " · " + L("有提醒") : "") }
+    /// 有到点的提醒、你还没点知道了，就一直写着
+    var barTitle: String { phaseTitle + (!engine.ringing.isEmpty ? " · " + L("有提醒") : "") }
 
     private var phaseTitle: String {
         switch state.phase {
