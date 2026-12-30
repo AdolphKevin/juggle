@@ -404,7 +404,6 @@ public final class Engine {
         guard !name.isEmpty else { return nil }
         let item = Item(name: name, at: look(now)).today(now)
         state.items.append(item)
-        claimByName()
         return item.id
     }
 
@@ -412,7 +411,6 @@ public final class Engine {
         let name = name.trimmed
         guard !name.isEmpty else { return }
         edit(id) { $0.name = name; $0.titleFrom = nil }
-        claimByName()
     }
 
     public func setNote(_ id: UUID, _ note: String) { edit(id) { $0.note = note.trimmed } }
@@ -730,7 +728,6 @@ public final class Engine {
         if arrive(hand, session, agent, dir, at) { return } // 替你说的第一句，不是你开口
         editTalk(session, agent, dir) { $0.running = true; $0.saidAt = at; $0.seen = true }
         prune(before: at.addingTimeInterval(-7 * 86400))
-        claimByName()
         let owner = owner(session: session, dir: dir)
         guard let i = state.talks.firstIndex(where: { $0.id == session }) else { return }
         if let opening, !opening.isEmpty, state.talks[i].name.isEmpty,
@@ -864,7 +861,8 @@ public final class Engine {
 
     // MARK: 哪个对话算哪件事
 
-    /// 单独指定过的对话优先，其次看目录，套着的目录取最近的一层
+    /// 单独指定过的对话优先，其次看目录，套着的目录取最近的一层。
+    /// 目录只有你自己归了才算，不看任务名：名字里带着项目名很常见，不等于那个项目的对话都是它的
     public func owner(session: String, dir: String) -> UUID? {
         if var id = state.sessionItem[session] {
             while task(id) == nil {
@@ -904,22 +902,6 @@ public final class Engine {
         return id
     }
 
-    /// 目录名里就带着这件事的名字时，自动归过去。名字得是你起的；取自对话标题的不算，那只是碰巧提到
-    func claimByName() {
-        for t in state.talks where !t.isShadow && !state.ignoredDirs.contains(t.dir) {
-            guard directoryOwner(t.dir) == nil else { continue }
-            if state.sessionItem[t.id] != nil, owner(session: t.id, dir: t.dir) != nil { continue }
-            let base = "-" + (t.dir as NSString).lastPathComponent.slug + "-"
-            let hits = state.items.filter { it in
-                it.titleFrom == nil && it.name.split(separator: " ").contains { w in
-                    let w = String(w).slug
-                    return w.count >= 4 && base.contains("-\(w)-")
-                }
-            }
-            if hits.count == 1 { claim(dir: t.dir, to: hits[0].id) }
-        }
-    }
-
     public func claim(dir: String, to id: UUID) {
         for it in open where it.dirs.contains(dir) { edit(it.id) { $0.dirs.removeAll { $0 == dir } } }
         edit(id) { $0.dirs.append(dir) }
@@ -936,7 +918,7 @@ public final class Engine {
         guard let t = state.talks.first(where: { $0.id == session }),
               let source = owner(of: t), source != target, task(target) != nil else { return }
         claim(session: session, to: target)
-        if item(source) != nil { bringIn(target, at: now, claimDirs: false) }
+        if item(source) != nil { bringIn(target, at: now) }
         let key = t.key
         for i in state.focuses.indices where state.focuses[i].item == source && state.focuses[i].talk == key {
             state.focuses[i].item = target
@@ -1259,8 +1241,4 @@ public final class Engine {
 
 public extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
-    /// 只留字母数字，其余都当分隔
-    var slug: String {
-        lowercased().split { !($0.isLetter || $0.isNumber) }.joined(separator: "-")
-    }
 }

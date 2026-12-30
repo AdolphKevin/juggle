@@ -233,8 +233,9 @@ scene("Agent：没有 Agent 的当前专注、插入任务、补录") {
 scene("Agent：归到哪件事") {
     let (e, flow, kb, metrics) = fresh()
     func said(_ s: String, _ d: String, _ m: Double = 1) { e.agentSaid(session: s, agent: "claude", dir: d, at: at(m)) }
+    e.claim(dir: "/w/feature-1204-metrics", to: metrics); e.claim(dir: "/w/kb-unanswered", to: kb)
     said("1", "/w/feature-1204-metrics"); said("2", "/w/kb-unanswered"); said("3", "/w/kb-unanswered")
-    check("目录名带着事的名字，自动归过去", e.owner(session: "1", dir: "/w/feature-1204-metrics") == metrics && e.owner(session: "3", dir: "/w/kb-unanswered") == kb)
+    check("目录归好了，在里面说话就算它的", e.owner(session: "1", dir: "/w/feature-1204-metrics") == metrics && e.owner(session: "3", dir: "/w/kb-unanswered") == kb)
     check("同一目录多个对话，还是一件事", e.state.items.count == 3)
     said("4", "/w/sop-board"); said("5", "/w/sop-board", 2); said("6", "/w/shop-web", 3)
     check("认不出的，每个对话各是一个独立任务，同一目录也是", e.state.items.count == 6 && independent(e) == ["sop-board", "sop-board", "shop-web"] && of(e, "4") != of(e, "5"))
@@ -268,6 +269,26 @@ scene("Agent：归到哪件事") {
     said("h", NSHomeDirectory(), 8 + 9 * 1440); e.tuck(of(e, "h"), under: flow, withDirs: true, at: at(9 + 9 * 1440)); said("i", NSHomeDirectory() + "/x", 10 + 9 * 1440)
     check("个人目录归好以后，不会把底下的都揽过来", independent(e) == ["new-thing 的登录问题", "plan", "x"])
     check("短词不乱认", { let f = Engine(); f.addItem("AI 销售"); f.agentSaid(session: "a", agent: "c", dir: "/w/ai-x", at: at(1)); return independent(f) == ["ai-x"] }())
+}
+
+scene("Agent：任务名里带着目录名，也不揽对话") {
+    let e = Engine()
+    func said(_ s: String, _ m: Double) { e.agentSaid(session: s, agent: "claude", dir: "/w/postcard", at: at(m)) }
+    func stop(_ s: String, _ m: Double) { e.agentStopped(session: s, agent: "claude", dir: "/w/postcard", text: "写好了，等你看", at: at(m)) }
+    /// 名下没有对话、没占目录，也不显示等你处理
+    func clean(_ id: UUID) -> Bool { e.talks(of: id).isEmpty && e.status(id) == nil && e.waitingCount(id) == 0 && e.task(id)?.dirs.isEmpty == true }
+    stop("a", 1); stop("b", 2) // 没归属的
+    said("c", 3); stop("c", 4); e.removeItem(of(e, "c"), at: at(5)) // 任务已经做完的
+    let film = e.addItem("postcard 邀请函", at: at(6))!
+    check("新建的任务是干净的，不带以前停下的对话", clean(film))
+    e.deleteTask(film, at: at(6)); let shop = e.addItem("小店", at: at(6))!; e.rename(shop, to: "postcard 小店")
+    check("改名改成带目录名的，也不揽", clean(shop))
+    e.addLater("postcard 海报", at: at(7)); let poster = e.state.later[0].id; e.deleteTask(shop, at: at(7)); e.promoteLater(poster, at: at(7))
+    check("从稍后做挪进来，也不揽", clean(poster))
+    e.play(poster, at: at(8)); said("d", 9)
+    check("在那个目录里说话，另算一个任务，时间也不记给它", clean(poster) && of(e, "d") != poster && e.main?.id == of(e, "d") && e.toms(e.item(poster)!, now: at(10)).map(\.seconds) == [60])
+    e.claim(dir: "/w/postcard", to: poster); e.releaseDirs(poster); said("f", 11)
+    check("点了不再归到这里，之后说话也不会又归回来", clean(poster) && of(e, "f") != poster)
 }
 
 scene("Agent：没在计时就开口") {

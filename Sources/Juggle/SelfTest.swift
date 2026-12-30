@@ -258,7 +258,8 @@ enum SelfTest {
         m.act { e in e.endEarly(now: Date()); e.removeItem(e.state.items.first { $0.name == "写周报" }!.id); e.forgetRemoved() }
 
         print("Agent 接入（走真实命令）")
-        let kb = m.state.items.first { $0.name == "kb-unanswered" }!
+        let kb = m.state.items.first { $0.name == "kb-unanswered" }!, metrics = m.state.items.first { $0.name == "metrics" }!
+        m.act { $0.claim(dir: "/w/kb-unanswered", to: kb.id); $0.claim(dir: "/w/feature-1204-metrics", to: metrics.id) }
         m.act { $0.glance(kb.id); if $0.state.nextID != kb.id { $0.chooseMain(kb.id) }; $0.startClock(now: Date()) }
         await knock("UserPromptSubmit", "k1", "/w/kb-unanswered")
         await knock("Stop", "k1", "/w/kb-unanswered", "查完了。\n\n**两个方案**写好了，等你选")
@@ -646,7 +647,8 @@ enum SelfTest {
         // 放在最后：不碰窗口，也不推迟前面的步骤，免得和同时跑的几段撞上
         print("休息时，去 Agent 里说话")
         m.act { $0.endEarly(now: Date()); $0.rest(now: Date()) }
-        let until = m.state.restEnd
+        let until = m.state.restEnd, web = m.state.items.first { $0.name == "flowboard" }!.id
+        m.act { $0.claim(dir: "/w/flowboard-web", to: web) }
         await knock("Stop", "k1", "/w/kb-unanswered", "好了")
         check("它停下来，休息照常", m.state.phase == .resting && until != nil && m.state.restEnd == until && ["休息 05:00", "休息 04:59", "休息 04:58"].contains(bar()), bar())
         await knock("UserPromptSubmit", "r1", "/w/flowboard-web")
@@ -1444,6 +1446,13 @@ enum SelfTest {
         check("稍后做的也能归，还在稍后做", m.state.later.first { $0.name == "想想明年" }?.subs.map(\.name) == ["年会节目"])
         m.act { $0.addItem("买车票"); $0.addItem("交年终总结") }; await tap("section.plan", w); await tap("card.买车票", w); await drag("card.交年终总结", to: "detail", w)
         check("在已安排里，拖到右边也能归", it("买车票")?.subs.map(\.name) == ["交年终总结"] && it("交年终总结") == nil)
+
+        print("新建的任务，名字里带着项目目录名")
+        m.act { $0.agentStopped(session: "p0", agent: "claude", dir: "/w/postcard", text: "以前说的话", at: Date()); $0.addItem("postcard 邀请函") }
+        await tap("section.now", w); await tap("card.postcard 邀请函", w); await pause(0.4); shot(w, "98-new-task")
+        let film = it("postcard 邀请函")!
+        check("是干净的：没有 Agent 对话，也不显示等你处理", shows("card.postcard 邀请函") && m.engine.talks(of: film.id).isEmpty && m.engine.status(film.id) == nil && film.dirs.isEmpty && shows("head.check.postcard 邀请函") && !Probe.names.contains { $0.hasPrefix("talk.open.") })
+        m.act { $0.deleteTask(film.id) }
 
         print("往下翻，顶上那一栏不动")
         for i in 1...30 {

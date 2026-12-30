@@ -237,7 +237,7 @@ func deviceChecks() {
         let secrets = ["/Users/me/secret-dir", "sess-4f1c", "标题里的话", "最后一句话", "/t/record.jsonl", "block:9", "queued-dir"]
         var sub: UUID!
         mac.act(0) { e in
-            e.claim(dir: secrets[0], to: metrics)
+            e.claim(dir: secrets[0], to: metrics); e.claim(dir: "/w/kb-unanswered", to: kb)
             sub = e.addSub(metrics, "补测试"); e.queue(metrics, sub, dir: "/w/queued-dir", at: at(0))
             e.agentSaid(session: secrets[1], agent: "claude", dir: secrets[0], at: at(0))
             e.setTranscript(session: secrets[1], secrets[4]); e.setBlock(session: secrets[1], secrets[5]); e.setTitle(session: secrets[1], secrets[2])

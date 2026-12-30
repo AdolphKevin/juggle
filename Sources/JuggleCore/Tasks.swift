@@ -167,13 +167,12 @@ public extension Engine {
     func acceptSub(_ item: UUID, _ sub: UUID) { editSub(item, sub) { $0.suggestedBy = nil } }
 
     /// 稍后做的，挪进进行中，没定日期就是当天做；已经在进行中就不动
-    func bringIn(_ id: UUID, at now: Date = Date(), claimDirs: Bool = true) {
+    func bringIn(_ id: UUID, at now: Date = Date()) {
         guard let i = state.later.firstIndex(where: { $0.id == id }) else { return }
         var it = state.later.remove(at: i)
         it.seenAt = look(now)
         it.placedAt = now
         state.items.append(it.today(now))
-        if claimDirs { claimByName() }
     }
 
     /// 放到稍后做：不定哪天了，日期清掉。有截止日期的、重复的还得按日子来，留着
