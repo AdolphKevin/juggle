@@ -767,7 +767,7 @@ enum SelfTest {
         await tap("accept.补一张关系图", w)
         check("点加入才算", status("补一张关系图") == .todo)
         await knock("Stop", "p1", repo, "清单列好了，要不要一起发")
-        check("停下来就是等你处理，不会自己完成", { if case .waiting(let t) = status("整理发版清单") { return t.text == "清单列好了，要不要一起发" } else { return false } }())
+        check("停下来就有新回复，不会自己完成", { if case .waiting(let t) = status("整理发版清单") { return t.text == "清单列好了，要不要一起发" } else { return false } }())
         await tap("release.整理发版清单", w)
         check("收回后回到没交给 Agent，子任务还在", status("整理发版清单") == .todo)
 
@@ -1511,7 +1511,7 @@ enum SelfTest {
         await pause(6.3); check("撤销那句已经收走", !shows("undo")); shot(w, "98-tucked-talk")
         await tap("release.postcard", w); await pause(0.4); shot(w, "98-released")
         let card = it("postcard")
-        check("收回：又单独算一个任务，对话也回来，还在等你处理", card != nil && it("metrics")?.subs.isEmpty == true && shows("card.postcard") && m.engine.owner(session: "p1", dir: "/w/postcard") == card?.id && m.engine.waitingTalk(card?.id ?? UUID())?.id == "p1" && card?.due == Engine.day(Date()))
+        check("收回：又单独算一个任务，对话也回来，还有新回复", card != nil && it("metrics")?.subs.isEmpty == true && shows("card.postcard") && m.engine.owner(session: "p1", dir: "/w/postcard") == card?.id && m.engine.waitingTalk(card?.id ?? UUID())?.id == "p1" && card?.due == Engine.day(Date()))
         await tap("undo", w); check("收回错了也能撤销", it("postcard") == nil && it("metrics")?.subs.map(\.name) == ["postcard"])
         await tap("release.postcard", w)
         await drag("card.flowboard", to: "card.metrics", w); await tap("release.flowboard", w)
@@ -1526,8 +1526,33 @@ enum SelfTest {
         m.act { $0.agentStopped(session: "p0", agent: "claude", dir: "/w/postcard", text: "以前说的话", at: Date()); $0.addItem("postcard 邀请函") }
         await tap("section.now", w); await tap("card.postcard 邀请函", w); await pause(0.4); shot(w, "98-new-task")
         let film = it("postcard 邀请函")!
-        check("是干净的：没有 Agent 对话，也不显示等你处理", shows("card.postcard 邀请函") && m.engine.talks(of: film.id).isEmpty && m.engine.status(film.id) == nil && film.dirs.isEmpty && shows("head.check.postcard 邀请函") && !Probe.names.contains { $0.hasPrefix("talk.open.") })
+        check("是干净的：没有 Agent 对话，也不显示有新回复", shows("card.postcard 邀请函") && m.engine.talks(of: film.id).isEmpty && m.engine.status(film.id) == nil && film.dirs.isEmpty && shows("head.check.postcard 邀请函") && !Probe.names.contains { $0.hasPrefix("talk.open.") })
         m.act { $0.deleteTask(film.id) }
+
+        print("对话只在任务详情里放一条")
+        m.act { e in
+            e.claim(dir: "/w/metrics", to: metrics.id)
+            for (i, t) in [("首页文案写好了", 50), ("清单理好了", 20), ("两版口径都算好了，用哪一版？第一版按下单时间，第二版按付款时间，差在跨天的那几单", 5)].enumerated() {
+                e.agentStopped(session: "one\(i)", agent: "claude", dir: "/w/metrics", text: t.0, at: Date().addingTimeInterval(-60 * Double(t.1)))
+                e.setTitle(session: "one\(i)", ["写首页文案", "整理发版清单", "核对指标口径"][i])
+            }
+        }
+        func chats() -> [String] { Probe.names.filter { $0.hasPrefix("talk.open.") }.map { String($0.dropFirst(10)) } }
+        func waits() -> Int { m.engine.talks(of: metrics.id).filter(m.engine.isNew).count }
+        let focusing = m.engine.main?.name
+        await tap("card.metrics", w); await pause(0.4)
+        check("三条有新回复，只放最近停下的那条，在备注上面", chats() == ["核对指标口径"] && waits() == 3 && Probe.frame("talk.open.核对指标口径")!.minY > Probe.frame("memo")!.maxY, "\(chats()) \(waits())"); shot(w, "98-one-chat")
+        d.showClock(auto: true); await pause(0.5); shot(d.clockPanel, "98-one-chat-pop"); d.hideClock(); await pause(0.3)
+        Launcher.pretend = .copied; await tap("talk.open.核对指标口径", w); await pause(0.4)
+        check("不知道开在哪个窗口，只复制了命令：说清楚怎么办", m.notice != nil)
+        m.notice = nil; await pause(0.3); Launcher.pretend = .opened
+        check("点了就算看过，换成下一条，专注不变", waits() == 2 && chats() == ["整理发版清单"] && m.engine.unseen(it("metrics")!) == 0 && m.engine.main?.name == focusing, "\(waits()) \(chats())")
+        await choose(["打开对话", "写首页文案"], on: "card.metrics", w); await pause(0.4)
+        check("别的对话，右键任务就能打开，也算看过", waits() == 1 && chats() == ["整理发版清单"], "\(waits()) \(chats())")
+        await tap("talk.open.整理发版清单", w); await pause(0.4)
+        check("直接打开的也一样；都看过了，没有新回复，最近的一条还留着", waits() == 0 && m.engine.status(metrics.id) == nil && chats() == ["核对指标口径"], "\(chats())"); shot(w, "98-one-chat-seen")
+        Launcher.pretend = nil
+        m.act { $0.releaseDirs(metrics.id) }
 
         print("往下翻，顶上那一栏不动")
         for i in 1...30 {
@@ -1536,7 +1561,7 @@ enum SelfTest {
         }
         m.engine.forgetRemoved(); m.act { _ in }
         func lists(_ v: NSView) -> [NSScrollView] { (v as? NSScrollView).map { [$0] } ?? v.subviews.flatMap(lists) }
-        for (x, title) in [("now", "进行中"), ("wait", "等你处理"), ("later", "稍后做"), ("done", "已完成")] {
+        for (x, title) in [("now", "进行中"), ("wait", "有新回复"), ("later", "稍后做"), ("done", "已完成")] {
             await tap("section." + x, w); await pause(0.4)
             let rows = Probe.names.filter { $0.hasPrefix("card.") }.compactMap { n in Probe.frame(n).map { (name: n, at: $0) } }
             guard let row = rows.max(by: { $0.at.minY < $1.at.minY }), let stat = Probe.frame("stat.focus"), let top = Probe.frame("list.top"),

@@ -12,7 +12,7 @@ struct TaskPanelView: View {
         var title: String {
             switch self {
             case .now: return L("进行中")
-            case .wait: return L("等你处理")
+            case .wait: return L("有新回复")
             case .plan: return L("已安排")
             case .later: return L("稍后做")
             case .done: return L("已完成")
@@ -23,7 +23,7 @@ struct TaskPanelView: View {
         var icon: (name: String, color: Color) {
             switch self {
             case .now: return ("clock", .red)
-            case .wait: return ("bell", .orange)
+            case .wait: return ("text.bubble", .orange)
             case .plan: return ("calendar", .purple)
             case .later: return ("tray", .blue)
             case .done: return ("checkmark.circle", .green)
@@ -186,7 +186,7 @@ struct TaskPanelView: View {
                     }
                     if all.isEmpty {
                         switch section {
-                        case .wait: EmptyNote(section: section, text: L("没有任务在等你"), hint: L("Agent 停下来等你处理时，会出现在这里"))
+                        case .wait: EmptyNote(section: section, text: L("没有新回复"), hint: L("你走开以后 Agent 停下来了，任务会出现在这里"))
                         case .later: EmptyNote(section: section, text: L("没有稍后做的任务"), hint: L("先记在这里，点菜单栏上的 Juggle 也看得到"))
                         default: EmptyNote(section: section, text: L("手上还没有任务"), hint: L("在上面写一个，回车就加进来"))
                         }
@@ -212,12 +212,12 @@ struct TaskPanelView: View {
     }
 
     private var stats: some View {
-        let waiting = s.talks.filter { $0.isWaiting && e.owner(of: $0) != nil }.count
+        let fresh = e.open.filter { e.waitingTalk($0.id) != nil }.count // 数的是任务，和左边那一栏一样
         return HStack(spacing: 0) {
             Button { model.openReport() } label: { Timed(model: model, active: s.countingFrom != nil, read: { model.focusToday }) { stat($0, L("今天专注")).contentShape(Rectangle()) } }
                 .buttonStyle(.plain).help(L("看今天的专注报表")).probe("stat.focus")
             Timed(model: model, active: s.countingFrom != nil, read: { model.today.fulls }) { stat(L("{1} 轮", $0), L("今天完整")) }
-            stat(L("{1} 个", waiting), L("等你处理"))
+            stat(L("{1} 个", fresh), L("有新回复"))
             stat(L("{1} 个", e.doneToday(model.now).count), L("今天完成"))
         }
         .padding(.vertical, 12)
@@ -465,7 +465,6 @@ struct TaskLine: View {
     let item: Item
     let done: Bool
     var doneAt: Date?
-    var showWords = true
 
     var body: some View {
         if done {
@@ -473,7 +472,7 @@ struct TaskLine: View {
         } else {
             let e = model.engine
             let next = model.state.phase != .running && model.state.nextID == item.id && model.ball(item) == .next
-            StateLine(model: model, item: item, isNext: next, place: e.item(item.id) != nil ? nil : e.isAhead(item, model.now) ? L("已安排") : L("稍后做"), inPanel: true, showWords: showWords)
+            StateLine(model: model, item: item, isNext: next, place: e.item(item.id) != nil ? nil : e.isAhead(item, model.now) ? L("已安排") : L("稍后做"), inPanel: true)
         }
     }
 }

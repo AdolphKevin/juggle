@@ -239,7 +239,7 @@ struct AgentSettings: View {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L("接入 Agent")).font(.system(size: 17, weight: .semibold))
-                    note(L("接入后，在 Agent 里说话会自动切换专注，它停下来会显示“等你处理”。"))
+                    note(L("接入后，在 Agent 里说话会自动切换专注，它停下来会显示“有新回复”。"))
                 }
                 if !agents.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {

@@ -43,7 +43,7 @@ public struct SharedSub: Codable, Identifiable, Equatable {
     public var suggestedBy: String?
 }
 
-/// 一个 Agent 对话在别的设备上的样子：只看得出在处理，还是等你处理
+/// 一个 Agent 对话在别的设备上的样子：只看得出在处理，还是停下了
 public struct SharedTalk: Codable, Identifiable, Equatable {
     /// 由对话编号算出来的，倒推不回去
     public var id: UUID

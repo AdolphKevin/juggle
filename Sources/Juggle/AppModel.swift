@@ -211,7 +211,9 @@ final class AppModel: ObservableObject {
         act { $0.queue(item.id, sub.id, dir: dir) }
     }
 
+    /// 点了就算看过，不管能不能替你跳过去：那句话已经在眼前了，你也知道要去回它
     func reveal(_ talk: Talk) {
+        act { $0.opened(talk.id) }
         launchQueue.async { [weak self] in
             var text: String?
             do {
@@ -276,6 +278,12 @@ final class AppModel: ObservableObject {
     static func span(_ t: TimeInterval) -> String {
         let m = Int(t / 60)
         return m < 60 ? L("{1} 分钟", m) : m % 60 == 0 ? L("{1} 小时", m / 60) : L("{1} 小时 {2} 分", m / 60, m % 60)
+    }
+
+    /// 只对着一条对话说：它是多久前停下的
+    static func ago(_ t: TimeInterval) -> String {
+        let m = Int(t / 60)
+        return m < 1 ? L("刚刚") : m < 60 ? L("{1} 分钟前", m) : m < 1440 ? L("{1} 小时前", m / 60) : L("{1} 天前", m / 1440)
     }
 
     /// 有到点的提醒、你还没点知道了，就一直写着

@@ -16,7 +16,6 @@ struct TaskDetail: View {
     @SwiftUI.State private var deleting = false
     @SwiftUI.State private var ignoring: String?
     @SwiftUI.State private var draft = ""
-    @SwiftUI.State private var expandedTalks = false
     @SwiftUI.State private var handing: Sub?
     @SwiftUI.State private var hint: String?
     /// 正在给哪一样挑日子
@@ -33,20 +32,20 @@ struct TaskDetail: View {
                         VStack(alignment: .leading, spacing: 4) {
                             EditableName(name: item.name, size: 17, weight: .semibold, struck: done, editing: $renaming) { n in model.act { $0.rename(item.id, to: n) } }
                                 .onTapGesture(count: 2) { if !done { renaming = true } }
-                            TaskLine(model: model, item: item, done: done, showWords: false).explained(by: hint)
+                            TaskLine(model: model, item: item, done: done).explained(by: hint)
                         }
                         Spacer(minLength: 0)
                         TaskActions(model: model, item: item, done: done, say: $hint, tag: "head.").padding(.top, -3).padding(.trailing, -6)
                     }
                     .contentShape(Rectangle())
                     .contextMenu { TaskMenu(model: model, item: item, rename: { renaming = true }, when: { picking = $0 }, stay: stay) }
+                    if !done, let talk = e.shownTalk(of: item) { chat(talk) }
                     if !done || !item.memo.isEmpty { memo }
                     if !done { Divider(); plan.id("plan") }
                     Divider()
                     focus
                     Divider()
                     subs
-                    if !done { talks }
                 }
                 .padding(16).id("top")
             }
@@ -93,40 +92,26 @@ struct TaskDetail: View {
         }
     }
 
-    @ViewBuilder private var talks: some View {
-        let list = e.listedTalks(of: item)
-        if !list.isEmpty {
-            Divider()
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L("对话")).fontWeight(.semibold)
-                if !item.dirs.isEmpty {
-                    Text(L("在 {1} 里新开的对话会自动算进来", item.dirNames))
-                        .font(.system(size: 12)).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true)
+    /// 只放一条：你现在该回的那条。别的在右键菜单的“打开对话”里
+    private func chat(_ talk: Talk) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(L("对话")).font(.system(size: 12)).foregroundStyle(Look.dim)
+            HStack(alignment: .top, spacing: 6) {
+                TalkButton(model: model, talk: talk)
+                Spacer(minLength: 0)
+                if e.canMove(talk, from: item) {
+                    IconMenu(icon: Icon.move, hint: L("只把这个对话归到别的任务")) {
+                        TalkChoices(model: model, item: item, talk: talk)
+                    }
+                    .probe("talk.move." + talk.displayName).padding(.trailing, -6).padding(.top, -5)
                 }
-                ForEach(list.prefix(expandedTalks ? list.count : 5)) { talk in
-                    HStack(alignment: .top, spacing: 6) {
-                        TalkButton(model: model, talk: talk)
-                        Spacer(minLength: 0)
-                        if e.canMove(talk, from: item) {
-                            IconMenu(icon: Icon.move, hint: L("只把这个对话归到别的任务")) {
-                                TalkChoices(model: model, item: item, talk: talk)
-                            }
-                            .probe("talk.move." + talk.displayName).padding(.trailing, -6).padding(.top, -5)
-                        }
-                    }
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
-                    .contextMenu {
-                        Button(L("打开对话")) { model.reveal(talk) }
-                        if e.canMove(talk, from: item) {
-                            Divider()
-                            TalkChoices(model: model, item: item, talk: talk)
-                        }
-                    }
+            }
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button(L("打开对话")) { model.reveal(talk) }
+                if e.canMove(talk, from: item) {
                     Divider()
-                }
-                if !expandedTalks && list.count > 5 {
-                    Button(L("还有 {1} 个", list.count - 5)) { expandedTalks = true }.buttonStyle(.link)
+                    TalkChoices(model: model, item: item, talk: talk)
                 }
             }
         }
@@ -277,19 +262,19 @@ private struct TalkButton: View {
         if talk.running {
             return (L("AI 处理中"), who + " " + ago, Look.run)
         }
-        let said = talk.text.isEmpty ? who : L("{1}：{2}", who, talk.text)
-        return talk.isWaiting ? (L("等你处理"), said, Look.wait) : (L("看过了〔状态〕"), said, Look.dim)
+        let said = ago + " · " + (talk.text.isEmpty ? who : L("{1}：{2}", who, talk.text))
+        return model.engine.isNew(talk) ? (L("有新回复"), said, Look.wait) : ("", said, Look.dim)
     }
 
     var body: some View {
-        Timed(model: model, active: talk.running, read: {
-            talk.saidAt.map { AppModel.span(model.now.timeIntervalSince($0)) } ?? ""
+        Timed(model: model, read: {
+            talk.running ? talk.saidAt.map { AppModel.span(model.now.timeIntervalSince($0)) } ?? "" : AppModel.ago(model.now.timeIntervalSince(talk.stoppedAt ?? talk.saidAt ?? model.now))
         }) { ago in label(ago) }
     }
 
     private func label(_ ago: String) -> some View {
         let line = line(ago)
-        let words = Text(line.label).fontWeight(.semibold) + Text(line.text.isEmpty ? "" : " " + line.text)
+        let words = Text(line.label).fontWeight(.semibold) + Text((line.label.isEmpty ? "" : " ") + line.text)
         return Button { model.reveal(talk) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 if subName == nil { Text(talk.displayName).font(.system(size: 14)).lineLimit(1) }
@@ -509,7 +494,7 @@ struct HandoffSheet: View {
                 TextEditor(text: $prompt).font(.system(size: 13)).scrollContentBackground(.hidden).padding(6)
                     .inset(Look.card).frame(height: 160)
             }
-            Text(connected ? L("它停下来时会显示“等你处理”。要不要算完成，由你来勾。") : L("还没有能从这里打开的 Agent。请到设置的“接入 Agent”里复制那句话，让它自己接进来。"))
+            Text(connected ? L("它停下来时会显示“有新回复”。要不要算完成，由你来勾。") : L("还没有能从这里打开的 Agent。请到设置的“接入 Agent”里复制那句话，让它自己接进来。"))
                 .fixedSize(horizontal: false, vertical: true)
                 .font(.system(size: 12)).foregroundStyle(connected ? Color.secondary : Look.wait)
             HStack {

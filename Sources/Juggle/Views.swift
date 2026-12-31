@@ -247,36 +247,21 @@ struct TaskState {
     let item: Item
 
     var unseen: Int { model.engine.unseen(item) }
-    /// 最近停下来等你的那个对话
+    /// 最近有新回复的那个对话
     var waiting: Talk? { model.engine.waitingTalk(item.id) }
     var needsLook: Bool { if case .waiting = model.engine.status(item.id) { return true } else { return unseen > 0 } }
 
-    /// AI 处理中 11 分钟；等你处理 5 分钟
+    /// 只说你走开以后有没有新东西。不写几个、多久：放了多久看几轮没看，具体哪条、多久前说的在任务详情里
     var agents: String? {
-        func ago(_ d: Date) -> String {
-            let m = Int(model.now.timeIntervalSince(d) / 60)
-            return m < 1 ? "" : " " + (m < 60 ? L("{1} 分钟", m) : m < 1440 ? L("{1} 小时", m / 60) : L("{1} 天", m / 1440))
-        }
         switch model.engine.status(item.id) {
-        case .running(let since):
-            let n = model.engine.runningCount(item.id)
-            return (n > 1 ? L("{1} 个 AI 处理中", n) : L("AI 处理中")) + ago(since)
-        case .waiting(let since, _):
-            let n = model.engine.waitingCount(item.id)
-            return (n > 1 ? L("{1} 个 AI 等你处理", n) : L("等你处理")) + ago(since)
+        case .running: return L("AI 处理中")
+        case .waiting: return L("有新回复")
         case nil: return nil
         }
     }
-
-    /// 它停下时的最后一句；有好几个对话时，说清是哪一个
-    func words(_ t: Talk) -> String {
-        let which = model.engine.talks(of: item.id).count > 1 ? t.name.shortName : ""
-        if which.isEmpty || t.text.isEmpty { return which + t.text == "" ? L("打开对话") : which + t.text }
-        return L("{1}：{2}", which, t.text)
-    }
 }
 
-/// 名字下面的小字：几轮没看、AI 怎么样了。有 AI 在等你时多一行它的最后一句，点一下就打开对话
+/// 名字下面的小字：几轮没看、AI 怎么样了。它停下时说了什么，在任务详情里看
 struct StateLine: View {
     @ObservedObject var model: AppModel
     let item: Item
@@ -286,9 +271,6 @@ struct StateLine: View {
     var place: String?
     /// 任务面板里，颜色用面板那套
     var inPanel = false
-    var showWords = true
-
-    @SwiftUI.State private var hovering = false
 
     var body: some View {
         let state = TaskState(model: model, item: item)
@@ -296,32 +278,16 @@ struct StateLine: View {
         let away = L("{1} 轮没看", state.unseen), ahead = model.engine.isAhead(item, model.now)
         let seen = (place.map { state.unseen == 0 || ahead ? $0 : $0 + " · " + away } ?? (isNext ? L("下一轮专注") : isMain ? L("当前专注") : state.unseen == 0 ? L("刚看过") : away))
         let plain = inPanel ? AnyShapeStyle(Look.dim) : AnyShapeStyle(.secondary)
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 0) {
-                if showUnseen {
-                    Text(seen).foregroundStyle(isNext ? AnyShapeStyle(.primary) : isMain ? AnyShapeStyle(Look.red) : plain)
-                    if model.engine.status(item.id) != nil { Text(" · ").foregroundStyle(plain) }
-                }
-                if model.engine.status(item.id) != nil {
-                    Timed(model: model, read: { state.agents }) { agents in
-                        Text(agents ?? "").foregroundStyle(state.waiting != nil ? AnyShapeStyle(Look.wait) : inPanel ? AnyShapeStyle(Look.run) : plain)
-                    }
-                }
+        HStack(spacing: 0) {
+            if showUnseen {
+                Text(seen).foregroundStyle(isNext ? AnyShapeStyle(.primary) : isMain ? AnyShapeStyle(Look.red) : plain)
+                if state.agents != nil { Text(" · ").foregroundStyle(plain) }
             }
-            .monospacedDigit()
-            if showWords, let talk = state.waiting {
-                Button { model.reveal(talk) } label: {
-                    HStack(spacing: 5) {
-                        Text(state.words(talk)).underline(hovering)
-                        Image(systemName: "arrow.up.forward").font(.system(size: 9, weight: .semibold)).accessibilityHidden(true)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).foregroundStyle(Look.wait).onHover { hovering = $0 }
-                .help(state.words(talk) + "\n" + L("点一下打开对话")).accessibilityLabel(L("打开对话：{1}", state.words(talk))).probe((inPanel ? "open." : "pop.open.") + item.name)
+            if let agents = state.agents {
+                Text(agents).foregroundStyle(state.waiting != nil ? AnyShapeStyle(Look.wait) : inPanel ? AnyShapeStyle(Look.run) : plain)
             }
         }
-        .font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.85)
+        .monospacedDigit().font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.85)
     }
 }
 

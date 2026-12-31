@@ -300,8 +300,8 @@ scene("Agent：任务名里带着目录名，也不揽对话") {
     let e = Engine()
     func said(_ s: String, _ m: Double) { e.agentSaid(session: s, agent: "claude", dir: "/w/postcard", at: at(m)) }
     func stop(_ s: String, _ m: Double) { e.agentStopped(session: s, agent: "claude", dir: "/w/postcard", text: "写好了，等你看", at: at(m)) }
-    /// 名下没有对话、没占目录，也不显示等你处理
-    func clean(_ id: UUID) -> Bool { e.talks(of: id).isEmpty && e.status(id) == nil && e.waitingCount(id) == 0 && e.task(id)?.dirs.isEmpty == true }
+    /// 名下没有对话、没占目录，也不显示有新回复
+    func clean(_ id: UUID) -> Bool { e.talks(of: id).isEmpty && e.status(id) == nil && e.waitingTalk(id) == nil && e.task(id)?.dirs.isEmpty == true }
     stop("a", 1); stop("b", 2) // 没归属的
     said("c", 3); stop("c", 4); e.removeItem(of(e, "c"), at: at(5)) // 任务已经做完的
     let film = e.addItem("postcard 邀请函", at: at(6))!
@@ -385,7 +385,7 @@ scene("归到任务下，成为子任务") {
     check("今天专注的总数不变，原来那个的也没动", e.focusToday(at(20)) == 1200 && e.toms(e.item(kb)!, now: at(20)).map(\.seconds) == [300])
     check("它自己的子任务带过去，备注跟着它，各写各的", e.item(metrics)?.subs.map(\.id).contains(own) == true && e.item(metrics)?.memo == "差说明" && e.mainSub?.memo == "倾向 A")
     e.agentStopped(session: "a", agent: "c", dir: "/w/new", text: "好了", at: at(16))
-    check("对话算这个子任务的，停下来任务也是等你处理", { if case .waiting = e.status(of: e.mainSub!) { return true } else { return false } }() && e.status(metrics) == .waiting(since: at(16), text: "好了"))
+    check("对话算这个子任务的，停下来任务也有新回复", { if case .waiting = e.status(of: e.mainSub!) { return true } else { return false } }() && e.status(metrics) == .waiting(since: at(16), text: "好了"))
     e.setTitle(session: "a", "指标口径核对")
     check("标题后来才出来，子任务名也换上", e.mainSub?.name == "指标口径核对")
     e.renameSub(metrics, sub!.id, to: "口径"); e.setTitle(session: "a", "又变了")
@@ -495,13 +495,67 @@ scene("一件事里有几个 Agent") {
     func said(_ s: String, _ m: Double) { e.agentSaid(session: s, agent: "c", dir: "/w/m", at: at(m)) }
     said("A", 1); said("B", 2); e.agentStopped(session: "A", agent: "c", dir: "/w/m", text: "清单好了，等你确认", at: at(3))
     said("B", 4)
-    check("跟 B 说话，不会把 A 的等你处理清掉", e.status(metrics) == .waiting(since: at(3), text: "清单好了，等你确认"))
+    check("跟 B 说话，不会把 A 的新回复清掉", e.status(metrics) == .waiting(since: at(3), text: "清单好了，等你确认"))
     check("在同一件事的 Agent 之间来回，不算切换", e.main?.id == metrics && e.tail == nil)
     said("A", 5)
     check("跟 A 说话才清掉 A", e.status(metrics) == .running(since: at(5)))
     e.agentStopped(session: "A", agent: "c", dir: "/w/m", text: "", at: at(6)); e.agentStopped(session: "B", agent: "c", dir: "/w/m", text: "", at: at(7))
     e.glance(metrics, at: at(8))
     check("点看过了，整件事都清掉", e.status(metrics) == nil)
+}
+
+scene("任务详情里只放一条对话，点开就算看过") {
+    let (e, _, kb, metrics) = fresh()
+    e.claim(dir: "/w/m", to: metrics); e.chooseMain(kb); e.startClock(now: t0)
+    func stopped(_ s: String, _ m: Double) { e.agentStopped(session: s, agent: "c", dir: "/w/m", text: s + " 说完了", at: at(m)) }
+    func shown() -> String? { e.shownTalk(of: e.task(metrics)!)?.id }
+    func news() -> Int { e.talks(of: metrics).filter(e.isNew).count }
+    check("没有对话就不放", shown() == nil)
+    stopped("A", 1); stopped("B", 2); stopped("C", 3)
+    check("三条都有新回复，放最近停下的", shown() == "C" && news() == 3)
+    e.opened("C", at: at(4))
+    check("点开它，换成下一条，另外两条还是新的", shown() == "B" && news() == 2)
+    check("点开对话也算看过这个任务，专注不变", e.task(metrics)!.seenAt >= at(4) && e.main?.id == kb)
+    stopped("C", 5)
+    check("它又停下来，又是新的，排到最前", shown() == "C" && news() == 3)
+    e.opened("C", at: at(4.5))
+    check("点开之后才停下来的，不算看过", shown() == "C" && news() == 3)
+    for s in ["C", "B", "A"] { e.opened(s, at: at(6)) }
+    check("都看过了，没有新回复，最近的那条还找得到", e.status(metrics) == nil && shown() == "C")
+    e.opened("没有这条", at: at(7))
+    let a = e.addSub(metrics, "整理清单")!, token = e.hand(metrics, a, to: "c", at: at(8))!
+    e.agentSaid(session: "D", agent: "c", dir: "/w/m", at: at(8), hand: token); stopped("D", 9)
+    check("已经写在子任务那行的，不再放一遍", shown() == "C" && news() == 1)
+}
+
+scene("有新回复，说的是你走开以后的") {
+    let (e, _, kb, metrics) = fresh()
+    func stopped(_ s: String, _ m: Double, hand: String? = nil) { e.agentStopped(session: s, agent: "c", dir: "/w/m", text: s + " 说完了", at: at(m), hand: hand) }
+    func news() -> [String] { e.talks(of: metrics).filter(e.isNew).map(\.id).sorted() }
+    func go(_ id: UUID, _ m: Double, sub: UUID? = nil) { e.chooseMain(id, sub: sub, at: at(m)) }
+    e.claim(dir: "/w/m", to: metrics); e.chooseMain(metrics); e.startClock(now: t0)
+    stopped("A", 5); go(kb, 10)
+    check("正做着时停下、没看就走开的，还是新的", news() == ["A"] && e.tail?.id == metrics)
+    stopped("B", 12); go(metrics, 20); stopped("C", 22)
+    check("回来做着，还没离开，一条都不清", news() == ["A", "B", "C"])
+    let a = e.addSub(metrics, "整理清单")!; go(metrics, 23, sub: a); go(metrics, 24)
+    check("在里面换子任务，不算离开", news() == ["A", "B", "C"])
+    go(kb, 25)
+    check("做过又离开：回来之前停下的翻篇，这次停下的还是新的", news() == ["C"] && e.waitingTalk(metrics)?.id == "C")
+    go(metrics, 30); go(kb, 30.5)
+    check("误点一下，不到一分钟，不算回来做过", news() == ["C"])
+    go(metrics, 31); go(kb, 35)
+    check("都翻篇了：不再说有新回复，对话都还在", news() == [] && e.status(metrics) == nil && e.talks(of: metrics).count == 3 && e.shownTalk(of: e.task(metrics)!)?.id == "C")
+    check("离开时它还有没回的，照旧挂在后面等你返回", e.tail?.id == metrics)
+    go(metrics, 36); go(kb, 38)
+    check("只剩翻篇的，再离开就不挂了", e.tail == nil)
+    let token = e.hand(metrics, a, to: "c", at: at(39))!
+    e.agentSaid(session: "D", agent: "c", dir: "/w/m", at: at(39), hand: token)
+    check("旧的不挡着：有 AI 在跑就说 AI 处理中", e.status(metrics) == .running(since: at(39)))
+    stopped("D", 40); go(metrics, 41); go(kb, 45)
+    check("交给它的子任务要你验收，回来做过也不翻篇", news() == ["D"] && e.status(of: e.task(metrics)!.subs[0]) == .waiting(e.waitingTalk(metrics)!))
+    e.setSub(metrics, a, done: true)
+    check("勾完成了就清掉", news() == [] && e.status(metrics) == nil)
 }
 
 scene("番茄钟记在谁身上") {
@@ -609,7 +663,7 @@ scene("进行中只放今天要做的") {
     e.agentSaid(session: "m", agent: "claude", dir: "/w/m", at: on(0, 1))
     check("在它的对话里说话，就回来专注它，不会另建任务", e.main?.id == metrics && independent(e).isEmpty)
     e.play(kb, at: on(0, 2)); _ = e.tick(now: on(0, 3)); e.agentStopped(session: "m", agent: "claude", dir: "/w/m", text: "好了", at: on(0, 4))
-    check("走开后又移走，对话还算它的，停下来仍是等你处理", e.item(metrics) == nil && e.status(metrics) == .waiting(since: on(0, 4), text: "好了") && independent(e).isEmpty)
+    check("走开后又移走，对话还算它的，停下来仍有新回复", e.item(metrics) == nil && e.status(metrics) == .waiting(since: on(0, 4), text: "好了") && independent(e).isEmpty)
     let x = e.addSub(metrics, "整理清单")!; e.queue(metrics, x, dir: "/w/m", at: on(0, 5))
     check("明天的也能先派给 Agent，派了不算进行中", e.item(metrics) == nil && e.took(x, session: "n", agent: "claude", dir: "/w/m", at: on(0, 6)))
 
@@ -815,7 +869,7 @@ scene("归错了能撤销") {
     let later = Engine(state: try! JSONDecoder().decode(State.self, from: raw)); later.standAlone(kb, from: flow, at: at(600))
     let was = dirs.items.first { $0.id == kb }!, out = later.item(kb)
     check("过了很久、重开过应用，还能收回：日期、截止、备注、目录、自己的子任务都照原样", out.map { [$0.due, $0.deadline] == [was.due, was.deadline] && $0.memo == was.memo && $0.memo == "写到第二节" && $0.dirs == was.dirs && $0.subs.map(\.id) == was.subs.map(\.id) } == true && later.task(flow)?.subs.isEmpty == true && later.task(flow)?.memo == "改过了", "\(String(describing: later.task(flow)?.memo))")
-    check("对话跟着走，还是等你处理", later.owner(session: "a", dir: "/w/kb") == kb && later.status(kb) == .waiting(since: at(63), text: "好了") && later.talks(of: flow).isEmpty)
+    check("对话跟着走，还是有新回复", later.owner(session: "a", dir: "/w/kb") == kb && later.status(kb) == .waiting(since: at(63), text: "好了") && later.talks(of: flow).isEmpty)
     check("时间也跟着走，总数不变", Int(later.toms(out!, now: at(600)).reduce(0) { $0 + $1.seconds }) == mine && later.toms(later.task(flow)!, now: at(600)).isEmpty && later.focusToday(at(70)) == kept, "\(mine)")
     check("归在别处时已经过点的提醒，不补响", out?.remind == at(500) && later.takeReminders(at(601)).isEmpty)
     let live = Engine(state: try! JSONDecoder().decode(State.self, from: raw)); live.play(flow, sub: kb, at: at(80)); let end = live.state.end; live.standAlone(kb, from: flow, at: at(85))
@@ -838,7 +892,7 @@ scene("交给 Agent") {
     check("替你说的第一句不抢当前专注", e.main?.id == kb && e.tail == nil)
     check("归到对应任务，不另建任务", e.owner(session: "s", dir: "/w/any") == metrics && independent(e).isEmpty)
     e.agentStopped(session: "s", agent: "claude", dir: "/w/any", text: "要不要一起发", at: at(4), hand: token)
-    check("停下来：子任务和任务都是等你处理，不会自己完成", { if case .waiting(let t) = st(a) { return t.text == "要不要一起发" } else { return false } }()
+    check("停下来：子任务和任务都有新回复，不会自己完成", { if case .waiting(let t) = st(a) { return t.text == "要不要一起发" } else { return false } }()
         && e.status(metrics) == .waiting(since: at(4), text: "要不要一起发") && !e.task(metrics)!.subs[0].done)
     e.agentSaid(session: "s", agent: "claude", dir: "/w/any", at: at(5), hand: token)
     check("之后你自己去说话，专注换到这个子任务", e.main?.id == metrics && e.mainSub?.id == a)

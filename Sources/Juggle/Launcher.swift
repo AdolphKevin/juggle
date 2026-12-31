@@ -56,7 +56,14 @@ enum Launcher {
 
     // MARK: 回到已有的对话
 
+    #if SELFTEST // 自检不去找真的终端，也不动剪贴板
+    static var pretend: Outcome?
+    #endif
+
     static func reveal(_ t: Talk) throws -> Outcome {
+        #if SELFTEST
+        if let pretend { return pretend }
+        #endif
         if !t.block.isEmpty, let rex {
             if let at = inspect(rex, t.block) { show(rex, at.session, at.window, t.block); return .opened }
             // 那个终端已经关了，接着原来的对话另开一个

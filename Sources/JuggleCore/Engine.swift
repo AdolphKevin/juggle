@@ -163,6 +163,7 @@ public struct Talk: Codable, Identifiable, Equatable {
         block = try c.decodeIfPresent(String.self, forKey: .block) ?? ""
     }
 
+    /// 它停下了，你还没回，也没点开或点看过了。算不算新回复还要看你后来有没有回来做过这个任务
     public var isWaiting: Bool { !running && stoppedAt != nil && !seen }
 }
 
@@ -329,9 +330,9 @@ public final class Engine {
         var groups: [UUID: [Talk]] = [:]
         var statuses: [UUID: AgentStatus] = [:]
         var latest: [UUID: Talk] = [:]
+        /// 有新回复的对话，和每个任务最近的那条
+        var fresh: Set<String> = []
         var waiting: [UUID: Talk] = [:]
-        var waitingCount: [UUID: Int] = [:]
-        var runningCount: [UUID: Int] = [:]
         var subStatuses: [UUID: (sub: Sub, status: SubStatus)] = [:]
         var listed: [UUID: (subs: [Sub], talks: [Talk])] = [:]
     }
@@ -344,19 +345,49 @@ public final class Engine {
             result.owners[t.id] = (t.dir, t.saidAt, id)
             if let id {
                 result.groups[id, default: []].append(t)
-                if t.running { result.runningCount[id, default: 0] += 1 }
-                if t.isWaiting {
-                    result.waitingCount[id, default: 0] += 1
-                    if result.waiting[id].map({ $0.lastAt < t.lastAt }) ?? true { result.waiting[id] = t }
-                }
             }
             if let sub = state.sessionSub[t.id], result.latest[sub].map({ $0.lastAt < t.lastAt }) ?? true {
                 result.latest[sub] = t
             }
         }
-        result.statuses = result.groups.compactMapValues(Self.agentStatus)
+        let unseen = result.groups.mapValues { $0.filter(\.isWaiting) }.filter { !$0.value.isEmpty }, left = lastVisits(Set(unseen.keys))
+        for (id, mine) in unseen {
+            for t in mine where t.stoppedAt! >= left[id] ?? .distantPast || isHandedOut(t, in: id) {
+                result.fresh.insert(t.id)
+                if result.waiting[id].map({ $0.stoppedAt! < t.stoppedAt! }) ?? true { result.waiting[id] = t }
+            }
+        }
+        for (id, mine) in result.groups {
+            if let w = result.waiting[id] {
+                result.statuses[id] = .waiting(since: w.stoppedAt!, text: w.text)
+            } else if let since = mine.filter(\.running).compactMap(\.saidAt).max() {
+                result.statuses[id] = .running(since: since)
+            }
+        }
         index = result
         return result
+    }
+
+    /// 每个任务最近一次“回来做了、又离开”，是从什么时候开始的：那之前停下的对话就算翻篇，不再说有新回复。
+    /// 不到一分钟的是误点，不算；正在做着的还没离开，也不算
+    private func lastVisits(_ ids: Set<UUID>) -> [UUID: Date] {
+        var visits: [UUID: [(start: Date, end: Date)]] = [:]
+        for f in state.focuses.filter({ $0.item.map(ids.contains) ?? false }).sorted(by: { $0.start < $1.start }) {
+            let end = f.start.addingTimeInterval(f.seconds)
+            if let last = visits[f.item!]?.last, f.start.timeIntervalSince(last.end) <= 1 { // 换子任务、换对话会分成几段，其实没离开
+                visits[f.item!]![visits[f.item!]!.count - 1].end = max(last.end, end)
+            } else {
+                visits[f.item!, default: []].append((f.start, end))
+            }
+        }
+        if let from = state.countingFrom, let id = state.insertionID ?? state.mainID, let last = visits[id]?.last, from.timeIntervalSince(last.end) <= 1 { visits[id]!.removeLast() }
+        return visits.compactMapValues { $0.last { $0.end.timeIntervalSince($0.start) >= 60 }?.start }
+    }
+
+    /// 你专门交给它的子任务，要等你验收，不会翻篇。从别处归过来的不是交出去的
+    private func isHandedOut(_ t: Talk, in id: UUID) -> Bool {
+        guard let sub = state.sessionSub[t.id] else { return false }
+        return task(id)?.subs.contains { $0.id == sub && !$0.done && !$0.tucked } ?? false
     }
 
     private var lastRemoved: (item: Item, index: Int, wasMain: Bool, wasNext: Bool, sub: UUID?, wasLater: Bool)?
@@ -431,7 +462,7 @@ public final class Engine {
         if let sub { editSub(id, sub) { $0.memo = memo.trimmed } } else { edit(id) { $0.memo = memo.trimmed } }
     }
 
-    /// 看过了：不再算等你，直到它下次又停下来
+    /// 看过了：不再说有新回复，直到它下次又停下来
     public func glance(_ id: UUID, at now: Date = Date()) {
         see(id, now)
         let mine = Set(talks(of: id).map(\.id))
@@ -448,6 +479,13 @@ public final class Engine {
 
     /// 这时看一眼，之前走完的几轮就都算看过
     func look(_ now: Date) -> Date { max(now, state.laps.map(\.at).max() ?? .longAgo) }
+
+    /// 点开这个对话，就算看过它和它的任务。同一个任务里别的对话有新回复的，照旧；打开之后才停下来的，也还算新的
+    public func opened(_ talk: String, at now: Date = Date()) {
+        guard let i = state.talks.firstIndex(where: { $0.id == talk }) else { return }
+        if let id = owner(of: state.talks[i]) { see(id, now) }
+        if let at = state.talks[i].stoppedAt, at <= now { state.talks[i].seen = true }
+    }
 
     /// 彻底结束，拿走
     private func finish(_ item: Item, _ sessions: [String], _ now: Date) {
@@ -856,30 +894,23 @@ public final class Engine {
         }
     }
 
+    /// 该不该挂，离开那一刻已经定了；之后你回了它、看过它，才收起来
     public var tail: Item? {
-        guard let t = item(state.tailID), needsMe(t.id) else { return nil }
-        return t
+        guard let t = item(state.tailID) else { return nil }
+        let mine = talks(of: t.id)
+        return mine.isEmpty || mine.contains(where: \.isWaiting) ? t : nil
     }
 
     public func talks(of id: UUID) -> [Talk] { talkIndex.groups[id] ?? [] }
 
+    /// 它停下来说的话，你走开以后还没见过
+    public func isNew(_ t: Talk) -> Bool { talkIndex.fresh.contains(t.id) }
+    /// 最近有新回复的那个对话
     public func waitingTalk(_ id: UUID) -> Talk? { talkIndex.waiting[id] }
-    public func waitingCount(_ id: UUID) -> Int { talkIndex.waitingCount[id] ?? 0 }
-    public func runningCount(_ id: UUID) -> Int { talkIndex.runningCount[id] ?? 0 }
 
-    /// 只要有一个 Agent 在等你，这件事就是等你处理
+    /// 只要有一个对话有新回复，这个任务就是有新回复；没有新回复，才说 AI 处理中
     public func status(_ id: UUID) -> AgentStatus? {
         talkIndex.statuses[id]
-    }
-
-    private static func agentStatus(_ mine: [Talk]) -> AgentStatus? {
-        if let w = mine.filter(\.isWaiting).max(by: { $0.stoppedAt! < $1.stoppedAt! }) {
-            return .waiting(since: w.stoppedAt!, text: w.text)
-        }
-        if let r = mine.filter({ $0.running && $0.saidAt != nil }).max(by: { $0.saidAt! < $1.saidAt! }) {
-            return .running(since: r.saidAt!)
-        }
-        return nil
     }
 
     // MARK: 哪个对话算哪件事

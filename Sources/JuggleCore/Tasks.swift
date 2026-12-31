@@ -499,6 +499,12 @@ public extension Engine {
         return list
     }
 
+    /// 任务详情里只放一条：最近有新回复的；都没有，就放最近有动静的
+    func shownTalk(of item: Item) -> Talk? {
+        let list = listedTalks(of: item)
+        return list.first(where: isNew) ?? list.first
+    }
+
     /// 能不能单独挪走这个对话。任务就是它建的，别的什么也没有时，挪走只剩个空任务，该把整个任务归过去
     func canMove(_ t: Talk, from item: Item) -> Bool {
         item.titleFrom != t.id || !item.subs.isEmpty || !item.dirs.isEmpty || talks(of: item.id).count > 1
@@ -521,7 +527,7 @@ public extension Engine {
         if let a = sub.handedTo { return .opening(agent: a) }
         if let d = sub.queuedDir { return .queued(dir: d) }
         guard let t = talk(of: sub) else { return .todo }
-        return t.running ? .running(t) : t.isWaiting ? .waiting(t) : .seen(t)
+        return t.running ? .running(t) : isNew(t) ? .waiting(t) : .seen(t)
     }
 
     /// 替你打开对话之前先记下。返回暗号，对话带着它回来报到
