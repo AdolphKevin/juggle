@@ -121,17 +121,17 @@ extension AppModel {
         }
     }
 
-    func ball(_ item: Item, _ sub: Sub? = nil) -> Ball { Self.ball(in: engine, item, sub) }
+    func ball(_ item: Item, _ sub: Sub? = nil) -> Ball { Self.ball(in: engine, item, sub, now: now) }
 
     /// 小窗、任务面板、子任务都按这一处画。子任务没有几轮没看
-    static func ball(in engine: Engine, _ item: Item, _ sub: Sub? = nil) -> Ball {
+    static func ball(in engine: Engine, _ item: Item, _ sub: Sub? = nil, now: Date = Date()) -> Ball {
         let state = engine.state
         if engine.isClockOn, state.mainID == item.id, sub == nil || state.mainSubID == sub?.id {
             if state.insertion == nil { return .held }
             if state.phase == .running { return .next } // 时间到了就不用再回去，看它有没有被选成下一轮
         }
         if state.phase != .running, state.nextID == item.id, sub == nil || state.nextSubID == sub?.id { return .next }
-        guard sub == nil, engine.item(item.id) != nil else { return .calm }
+        guard sub == nil, let open = engine.task(item.id), !engine.isAhead(open, now) else { return .calm } // 做完的、定在以后的不数
         let n = engine.unseen(item)
         return n == 0 ? .calm : .away(n)
     }

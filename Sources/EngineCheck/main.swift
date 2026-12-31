@@ -188,6 +188,31 @@ scene("稍后做与存取") {
     check("存盘再读回来完全一致", back == e.state)
 }
 
+scene("稍后做不是不做") {
+    let (e, _, kb, _) = fresh()
+    for it in e.state.items { e.glance(it.id, at: t0) }
+    e.chooseMain(kb); e.startClock(now: t0); e.addLater("帮同事查数据", at: at(3)); e.addLater("审稿子", at: at(4))
+    let data = e.state.later[0].id, review = e.state.later[1].id
+    func names(_ m: Double) -> [String] { e.toDo(at(m)).map(\.name) }
+    func n(_ id: UUID) -> Int { e.unseen(e.task(id)!) }
+    check("手上的不变，记下的和进行中的列在一起，刚记的不算没看", e.main?.id == kb && e.state.insertion == nil && names(5).suffix(2) == ["帮同事查数据", "审稿子"] && n(data) == 0)
+    check("进行中那一栏还是只有手上的", !e.sortedItems.contains { $0.id == data } && e.state.later.count == 2)
+    _ = tick(e, 25); e.rest(now: at(25))
+    check("过了一轮，一样写着 1 轮没看", n(data) == 1 && n(review) == 1)
+    e.glance(review, at: at(26)); e.state.items.forEach { e.glance($0.id, at: at(26)) }
+    check("看过了就归零，没看的排最前", n(review) == 0 && names(26).first == "帮同事查数据")
+    e.setDue(review, Engine.day(at(26 + 3 * 1440)), now: at(26))
+    check("定在今天之后的不列，到那天再出现", !names(26).contains("审稿子") && names(26 + 3 * 1440).contains("审稿子"))
+    e.removeItem(data, at: at(27))
+    check("在小窗里勾完成，算进今天已完成", e.removedName == "帮同事查数据" && e.doneToday(at(27)).map(\.item.name) == ["帮同事查数据"] && !names(27).contains("帮同事查数据"))
+    e.undoRemove(at: at(28))
+    check("撤销后回到稍后做，还是没看", e.state.later.contains { $0.id == data } && e.doneToday(at(28)).isEmpty && n(data) == 1)
+    e.play(data, at: at(29))
+    check("点它就开始，进了进行中，当天做", e.main?.id == data && e.state.phase == .running && e.item(data)?.due == Engine.day(at(29)) && !e.state.later.contains { $0.id == data })
+    e.addLater("回邮件", at: at(30)); _ = tick(e, 54); e.chooseMain(e.state.later.last!.id, at: at(55)); e.rest(now: at(55))
+    check("响铃时选它，下一轮就做它", e.next?.name == "回邮件" && e.item(e.state.nextID) != nil)
+}
+
 scene("Agent：切换、挂返回") {
     let (e, flow, kb, metrics) = fresh()
     e.claim(dir: "/w/sop-board", to: flow); e.claim(dir: "/w/kb", to: kb); e.claim(dir: "/w/m", to: metrics)

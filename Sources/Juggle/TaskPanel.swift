@@ -82,7 +82,7 @@ struct TaskPanelView: View {
         let current = e.sortedItems
         let waiting = (current + s.later).filter { if case .waiting = e.status($0.id) { return true }; return false }
         let planned = e.scheduled(model.now).map(\.item) // 今天的、过了日期的，同时也在进行中
-        let later = s.later.filter { !e.isAhead($0, model.now) }
+        let later = e.toDo(model.now).filter { e.item($0.id) == nil } // 和小窗里一样排
         let done = e.doneByDay(model.now).flatMap { $0.items.map(\.item) }
         return [.now: current, .wait: waiting, .plan: planned, .later: later, .done: done]
     }
@@ -184,7 +184,7 @@ struct TaskPanelView: View {
                     if all.isEmpty {
                         switch section {
                         case .wait: EmptyNote(section: section, text: L("没有任务在等你"), hint: L("Agent 停下来等你处理时，会出现在这里"))
-                        case .later: EmptyNote(section: section, text: L("没有稍后做的任务"), hint: L("不急的先记在这里"))
+                        case .later: EmptyNote(section: section, text: L("没有稍后做的任务"), hint: L("先记在这里，点菜单栏上的 Juggle 也看得到"))
                         default: EmptyNote(section: section, text: L("手上还没有任务"), hint: L("在上面写一个，回车就加进来"))
                         }
                     }

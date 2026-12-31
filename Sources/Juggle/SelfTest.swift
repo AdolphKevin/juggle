@@ -314,6 +314,13 @@ enum SelfTest {
         check("点知道了就收起，菜单栏上的字也去掉", !d.remindPanel.isVisible && m.engine.ringing.isEmpty && !bar().contains("有提醒"), bar())
         Chime.playing?.stop()
 
+        print("记下两个稍后做")
+        m.act { $0.addLater("帮同事查数据"); $0.addLater("审稿子") }
+        let data = m.state.later[0].id
+        d.showClock(auto: true); await pause(0.4)
+        check("刚记下就在小窗里，手上的没换", Probe.frame("pop.focus.帮同事查数据") != nil && Probe.frame("pop.focus.审稿子") != nil && m.engine.main?.name == focusing && m.state.phase == .running)
+        shot(d.clockPanel, "17-later-new"); d.hideClock()
+
         print("真的走到时间到")
         check("先在专注，没有声音", m.state.phase == .running && Chime.playing?.isPlaying != true && !d.clockPanel.isVisible)
         let ended = await wait(12) { m.state.phase == .overtime }
@@ -334,6 +341,13 @@ enum SelfTest {
         check("休息完：小窗也不弹出来", !d.clockPanel.isVisible)
         d.showClock(auto: true); await pause(0.4)
         shot(d.clockPanel, "19-rest-over")
+        check("稍后做的也数：1 轮没看，图标上写着 1", m.engine.task(data).map { m.ball($0) } == .away(1))
+        await tap("pop.glance.审稿子", d.clockPanel); await pause(0.4)
+        check("点看过了就归零", m.state.later.first { $0.name == "审稿子" }.map(m.engine.unseen) == 0)
+        await tap("pop.done.帮同事查数据", d.clockPanel); await pause(0.4)
+        check("在小窗里勾完成", m.engine.task(data) == nil && m.engine.removedName == "帮同事查数据" && Probe.frame("pop.focus.帮同事查数据") == nil)
+        await tap("pop.undo", d.clockPanel); await pause(0.4)
+        check("撤销后又回到稍后做", m.state.later.contains { $0.id == data } && Probe.frame("pop.focus.帮同事查数据") != nil)
         await pause(4)
         check("铃响完就停，之后不再出声", Chime.playing?.isPlaying == false && m.state.phase == .ready)
 

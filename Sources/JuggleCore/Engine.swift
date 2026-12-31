@@ -350,7 +350,7 @@ public final class Engine {
         return result
     }
 
-    private var lastRemoved: (item: Item, index: Int, wasMain: Bool, wasNext: Bool, sub: UUID?)?
+    private var lastRemoved: (item: Item, index: Int, wasMain: Bool, wasNext: Bool, sub: UUID?, wasLater: Bool)?
     private var lastInsertion: Item?
     /// 刚改短的一段专注，还能撤销
     public internal(set) var shortened: Shortened?
@@ -384,8 +384,13 @@ public final class Engine {
     }
 
     /// 最久没看的排最前；一样久的保持放进来的先后
-    public var sortedItems: [Item] {
-        state.items.enumerated().sorted {
+    public var sortedItems: [Item] { longestFirst(state.items) }
+
+    /// 小窗里列的：进行中的，加上稍后做的。稍后做不是不做，一样数几轮没看，一样排；定在今天之后的到那天再列
+    public func toDo(_ now: Date = Date()) -> [Item] { longestFirst(state.items + state.later.filter { !isAhead($0, now) }) }
+
+    private func longestFirst(_ items: [Item]) -> [Item] {
+        items.enumerated().sorted {
             let (a, b) = (unseen($0.element), unseen($1.element))
             return a != b ? a > b : $0.offset < $1.offset
         }.map(\.element)
@@ -454,18 +459,24 @@ public final class Engine {
     }
 
     public func removeItem(_ id: UUID, at now: Date = Date()) {
+        if let i = state.later.firstIndex(where: { $0.id == id }) {
+            let it = state.later[i]
+            completeLater(id, at: now)
+            lastRemoved = (it, i, false, false, nil, true)
+            return
+        }
         guard let i = state.items.firstIndex(where: { $0.id == id }) else { return }
         let sessions = talks(of: id).map(\.id)
         let (wasMain, wasNext, sub) = (state.mainID == id, state.nextID == id, state.mainSubID)
         guard let it = take(id, now) else { return }
         finish(it, sessions, now)
-        lastRemoved = (it, i, wasMain, wasNext, wasMain ? sub : nil)
+        lastRemoved = (it, i, wasMain, wasNext, wasMain ? sub : nil, false)
     }
 
     public func undoRemove(at now: Date = Date()) {
         guard let r = lastRemoved else { return }
         _ = undone(r.item.id)
-        state.items.insert(r.item, at: min(r.index, state.items.count))
+        if r.wasLater { state.later.insert(r.item, at: min(r.index, state.later.count)) } else { state.items.insert(r.item, at: min(r.index, state.items.count)) }
         if r.wasMain && state.mainID == nil { split(now); state.mainID = r.item.id; state.mainSubID = r.sub }
         if r.wasNext && state.nextID == nil { state.nextID = r.item.id }
         lastRemoved = nil
@@ -549,6 +560,7 @@ public final class Engine {
 
     /// 选当前专注。在计时就当场换，计时不停；否则是给下一轮选。
     public func chooseMain(_ id: UUID, sub: UUID? = nil, at now: Date = Date()) {
+        bringIn(id, at: now) // 选了稍后做的，就是要做它
         guard item(id) != nil else { return }
         if state.phase == .running {
             guard state.mainID != id || state.mainSubID != sub || state.mainTalk != nil || state.insertion != nil else { return }

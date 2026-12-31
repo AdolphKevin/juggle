@@ -54,7 +54,7 @@ struct ClockPanelView: View {
                     titleRow(L("这一轮结束了"))
                     NoteField(model: model, item: main, label: L("{1} 做到哪了？", main.name))
                 } else {
-                    titleRow(s.items.isEmpty ? L("想专注做什么？") : L("接下来专注什么？"))
+                    titleRow(engine.toDo(model.now).isEmpty ? L("想专注做什么？") : L("接下来专注什么？"))
                 }
             case .resting:
                 titleRow(L("休息一下"), timed: true)
@@ -154,15 +154,15 @@ struct ClockPanelView: View {
         .inset(tomato.opacity(0.12))
     }
 
-    // MARK: 进行中的事
+    // MARK: 手上的和稍后做的
 
     private var itemList: some View {
         VStack(alignment: .leading, spacing: 0) {
             // 正在专注的已经在顶上了，这里只列其余的：各有几轮没看、AI 在不在等你
             let focusing = s.phase == .running && engine.main != nil
-            let rest = engine.sortedItems.filter { !focusing || $0.id != s.mainID }
+            let rest = engine.toDo(model.now).filter { !focusing || $0.id != s.mainID }
             HStack {
-                Text(focusing ? (rest.isEmpty ? L("没有别的任务在进行中") : L("其余进行中")) : (rest.isEmpty ? "" : L("进行中")))
+                Text(rest.isEmpty ? (focusing ? L("没有别的任务") : "") : focusing ? L("其余任务") : L("任务"))
                 Spacer(minLength: 8)
                 Button(action: openReport) {
                     Timed(model: model, active: s.countingFrom != nil, read: { model.focusToday }) { value in
@@ -172,7 +172,8 @@ struct ClockPanelView: View {
                 .buttonStyle(.plain).help(L("看今天的专注报表")).probe("pop.report")
             }
             .font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 18).padding(.bottom, 4)
-            ForEach(rest) { ItemRow(model: model, item: $0, isNext: s.phase != .running && s.nextID == $0.id, close: close) }
+            // 太多了就在里面滚，小窗不会长出屏幕
+            if rest.count > 10 { ScrollView { rows(rest) }.frame(height: 540) } else { rows(rest) }
             if let name = engine.removedName {
                 HStack {
                     Text(L("已完成 {1}", name)).lineLimit(1).foregroundStyle(.secondary)
@@ -191,6 +192,12 @@ struct ClockPanelView: View {
                     }
             }
             .padding(.leading, 14).padding(.trailing, 14).frame(height: 36) }
+        }
+    }
+
+    private func rows(_ list: [Item]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(list) { ItemRow(model: model, item: $0, isNext: s.phase != .running && s.nextID == $0.id, close: close) }
         }
     }
 
@@ -303,7 +310,8 @@ struct StateLine: View {
     var body: some View {
         let state = TaskState(model: model, item: item)
         let isMain = model.engine.isClockOn && model.state.mainID == item.id
-        let seen = (place ?? (isNext ? L("下一轮专注") : isMain ? L("当前专注") : state.unseen == 0 ? L("刚看过") : L("{1} 轮没看", state.unseen)))
+        let away = L("{1} 轮没看", state.unseen), ahead = model.engine.isAhead(item, model.now)
+        let seen = (place.map { state.unseen == 0 || ahead ? $0 : $0 + " · " + away } ?? (isNext ? L("下一轮专注") : isMain ? L("当前专注") : state.unseen == 0 ? L("刚看过") : away))
         let plain = inPanel ? AnyShapeStyle(Look.dim) : AnyShapeStyle(.secondary)
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 0) {
@@ -369,7 +377,7 @@ struct ItemRow: View {
                     Text(item.name).lineLimit(1).fontWeight(isNext ? .semibold : .regular)
                         .onTapGesture(count: 2, perform: beginRename)
                 }
-                StateLine(model: model, item: item, isNext: isNext).explained(by: hint)
+                StateLine(model: model, item: item, isNext: isNext, place: model.engine.item(item.id) == nil ? L("稍后做") : nil).explained(by: hint)
             }
             Spacer(minLength: 8)
             HStack(spacing: 2) {
