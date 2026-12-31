@@ -5,8 +5,8 @@ import JuggleText
 public struct Item: Codable, Identifiable, Equatable {
     public var id = UUID()
     public var name: String
-    /// “做到哪了”那句话
-    public var note = ""
+    /// 备注，可以写好几行
+    public var memo = ""
     /// 最近一次看它的时间。在这之后走完了几轮，就是几轮没看
     public var seenAt: Date
     /// 放进现在这一栏的时间，一样久没看的按它排先后
@@ -44,7 +44,8 @@ public struct Item: Codable, Identifiable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
-        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        let old = try LegacyItem(from: decoder)
+        memo = [try c.decodeIfPresent(String.self, forKey: .memo), old.note].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
         seenAt = try c.decodeIfPresent(Date.self, forKey: .seenAt) ?? .longAgo
         placedAt = try c.decodeIfPresent(Date.self, forKey: .placedAt) ?? .longAgo
         editedAt = try c.decodeIfPresent(Date.self, forKey: .editedAt) ?? .longAgo
@@ -57,19 +58,27 @@ public struct Item: Codable, Identifiable, Equatable {
         remind = try c.decodeIfPresent(Date.self, forKey: .remind)
         reminded = try c.decodeIfPresent(Int.self, forKey: .reminded) ?? 0
         repeats = try c.decodeIfPresent(Repeat.self, forKey: .repeats)
-        if try LegacyItemFlag(from: decoder).unsorted == true { dirs = [] }
+        if old.unsorted == true { dirs = [] }
         color = try c.decodeIfPresent(Int.self, forKey: .color)
     }
 }
 
-// 只读旧存盘。旧版把对话所在目录也写进了任务，它并没有接管那个目录。
-private struct LegacyItemFlag: Decodable {
+// 只读旧存盘
+private struct LegacyItem: Decodable {
+    /// 旧版把对话所在目录也写进了任务，它并没有接管那个目录
     let unsorted: Bool?
+    /// 以前单有一句“做到哪了”，并进备注
+    let note: String?
 }
 
 public extension Item {
     /// 最晚做到哪天
     var lastDay: String? { deadline ?? due }
+
+    /// 另起的下一次，备注还是照搬过来的那些，没有新写的
+    internal func sameMemos(as old: Item) -> Bool {
+        memo == old.memo && subs.allSatisfy { s in s.memo.isEmpty || old.subs.contains { $0.memo == s.memo } }
+    }
 
     /// 没定日期的，定成当天
     func today(_ now: Date) -> Item {
@@ -180,7 +189,7 @@ public struct State: Codable, Equatable {
     /// 以前建任务不带日期。升级上来的，把手上没日期的补成当天，只补一次
     public var dated = true
     public var phase: Phase = .between
-    /// 当前专注；到下一轮开始前都保留着，用来问“做到哪了”
+    /// 当前专注；到下一轮开始前都保留着，好接着做它
     public var mainID: UUID?
     /// 当前专注具体在哪个子任务上；没有就是整个任务
     public var mainSubID: UUID?
@@ -294,7 +303,7 @@ public struct State: Codable, Equatable {
         if c.contains(.focuses) { round = try c.decodeIfPresent(UUID.self, forKey: .round) } else { upgrade(try OldState(from: decoder)) }
         // 早期只靠目录认对话。已有指定关系优先，包括后来移到别处的对话。
         for key in [CodingKeys.items, .later] {
-            let flags = try get(key, [LegacyItemFlag]())
+            let flags = try get(key, [LegacyItem]())
             for (it, flag) in zip(key == .items ? items : later, flags) where flag.unsorted == true {
                 if let session = it.titleFrom, sessionItem[session] == nil { sessionItem[session] = it.id }
             }
@@ -418,7 +427,9 @@ public final class Engine {
         edit(id) { $0.name = name; $0.titleFrom = nil }
     }
 
-    public func setNote(_ id: UUID, _ note: String) { edit(id) { $0.note = note.trimmed } }
+    public func setMemo(_ id: UUID, sub: UUID? = nil, _ memo: String) {
+        if let sub { editSub(id, sub) { $0.memo = memo.trimmed } } else { edit(id) { $0.memo = memo.trimmed } }
+    }
 
     /// 看过了：不再算等你，直到它下次又停下来
     public func glance(_ id: UUID, at now: Date = Date()) {
@@ -451,7 +462,7 @@ public final class Engine {
     private func undone(_ id: UUID) -> Item? {
         guard let i = state.done.lastIndex(where: { $0.id == id }) else { return nil }
         if let next = task(state.done[i].nextTask), !state.focuses.contains(where: { $0.item == next.id }), !next.subs.contains(where: \.done),
-           ![state.mainID, state.nextID].contains(next.id), talks(of: next.id).isEmpty {
+           ![state.mainID, state.nextID].contains(next.id), talks(of: next.id).isEmpty, next.sameMemos(as: state.done[i].item) {
             state.items.removeAll { $0.id == next.id } // 到了日子的已经自己进了进行中
             state.later.removeAll { $0.id == next.id }
         }
@@ -1008,6 +1019,7 @@ public final class Engine {
         // 编号照旧：另一台设备上还记在它名下的时间，也找得到新的去处
         var sub = Sub(id: id, name: it.name)
         sub.titleFrom = it.titleFrom
+        sub.memo = it.memo
         sub.was = Origin(it, later: item(id) == nil)
         for i in state.focuses.indices where state.focuses[i].item == id {
             state.focuses[i].item = parent
@@ -1019,7 +1031,6 @@ public final class Engine {
         }
         edit(parent) { p in
             p.subs += [sub] + it.subs
-            p.note = [p.note, it.note].filter { !$0.isEmpty }.joined(separator: "；")
             p.seenAt = max(p.seenAt, it.seenAt)
         }
         for dir in dirs { claim(dir: dir, to: parent) }
@@ -1045,11 +1056,10 @@ public final class Engine {
 
         var it = t.item
         it.subs = now.subs.filter { own.contains($0.id) }
-        (it.name, it.titleFrom) = (sub.name, sub.titleFrom)
+        (it.name, it.titleFrom, it.memo) = (sub.name, sub.titleFrom, sub.memo)
         edit(parent) { p in
             p.subs.removeAll { $0.id == id || own.contains($0.id) }
             p.dirs.removeAll { t.after.dirs.contains($0) && !t.parent.dirs.contains($0) }
-            if p.note == t.after.note { p.note = t.parent.note }
             if p.seenAt == t.after.seenAt { p.seenAt = t.parent.seenAt }
             if p.due == t.after.due, p.deadline == t.after.deadline { (p.due, p.monthDay) = (t.parent.due, t.parent.monthDay) }
         }
@@ -1071,7 +1081,7 @@ public final class Engine {
         let new = Item(id: id, name: sub.name, at: look(now)), active = item(parent) != nil
         var it = sub.was?.item ?? (active ? new.today(now) : new)
         it.subs = from.subs.filter { own.contains($0.id) }
-        (it.name, it.titleFrom) = (sub.name, sub.titleFrom)
+        (it.name, it.titleFrom, it.memo) = (sub.name, sub.titleFrom, sub.memo)
         it.placedAt = now
         it.seenAt = max(it.seenAt, from.seenAt)
         if it.reminded == 0, let at = it.remind, at <= now { it.reminded = 2 } // 归在别处时已经过点的，不补响
@@ -1079,7 +1089,6 @@ public final class Engine {
         edit(parent) { p in
             p.subs.removeAll { $0.id == id || own.contains($0.id) }
             p.dirs.removeAll(where: it.dirs.contains)
-            if !it.note.isEmpty { p.note = p.note == it.note ? "" : p.note.hasSuffix("；" + it.note) ? String(p.note.dropLast(it.note.count + 1)) : p.note }
         }
         if sub.was?.later ?? !active || isAhead(it, now) { state.later.append(it) } else { state.items.append(it) }
         carry(id, own, from: parent)

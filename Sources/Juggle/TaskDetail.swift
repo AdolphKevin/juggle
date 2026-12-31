@@ -40,8 +40,7 @@ struct TaskDetail: View {
                     }
                     .contentShape(Rectangle())
                     .contextMenu { TaskMenu(model: model, item: item, rename: { renaming = true }, when: { picking = $0 }, stay: stay) }
-                    if !done { NoteField(model: model, item: item, label: L("做到哪了")) }
-                    else if !item.note.isEmpty { Text(L("做到：{1}", item.note)).foregroundStyle(Look.dim) }
+                    if !done || !item.memo.isEmpty { memo }
                     if !done { Divider(); plan.id("plan") }
                     Divider()
                     focus
@@ -49,13 +48,14 @@ struct TaskDetail: View {
                     subs
                     if !done { talks }
                 }
-                .padding(16)
+                .padding(16).id("top")
             }
             .onChange(of: model.detailRequest, initial: true) {
                 guard let request = model.detailRequest, request.id == item.id else { return }
                 stay()
                 model.detailRequest = nil
                 switch request.action {
+                case .open: scroll.scrollTo("top", anchor: .top)
                 case .rename: renaming = true
                 case .add:
                     scroll.scrollTo("newSub", anchor: .bottom)
@@ -82,6 +82,15 @@ struct TaskDetail: View {
         } message: { _ in Text(L("“{1}”会一起删掉，找不回来；专注过的时间还算在专注报表里。目录以后可以在“设置”里恢复。", item.name)) }
         .sheet(item: $handing) { HandoffSheet(model: model, item: item, sub: $0) }
         .modifier(TuckTarget(model: model, item: item, on: !done, radius: 16, say: $hint, then: stay)).probe("detail")
+    }
+
+    /// 做完的只能看
+    private var memo: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(L("备注")).font(.system(size: 12)).foregroundStyle(Look.dim)
+            if done { Text(item.memo).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+            else { MemoField(memo: item.memo) { new in model.act { $0.setMemo(item.id, new) } } }
+        }
     }
 
     @ViewBuilder private var talks: some View {
@@ -305,13 +314,36 @@ struct SubRow: View {
     @SwiftUI.State private var renaming = false
     @SwiftUI.State private var hovering = false
     @SwiftUI.State private var hint: String?
+    /// 正在写备注。空着离开就收起来
+    @SwiftUI.State private var writing = false
 
     private var e: Engine { model.engine }
+    /// 没写过备注的，才需要一个图标去写；写了的直接显示在下面，点它就能改
+    private var canStartMemo: Bool { !locked && !sub.done && sub.suggestedBy == nil && sub.memo.isEmpty && !writing }
     private func act(_ change: @escaping (Engine) -> Void) { hint = nil; withAnimation(.snappy) { model.act(change) } }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            row
+            if writing || !sub.memo.isEmpty { memo.padding(.leading, BallButton.slot) } // 和名字对齐
+        }
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .contextMenu { menu }
+    }
+
+    @ViewBuilder private var memo: some View {
+        if locked {
+            Text(sub.memo).font(.system(size: 12)).foregroundStyle(Look.dim).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        } else {
+            MemoField(memo: sub.memo, size: 12, lines: 1, ready: writing, tag: "submemo." + sub.name, writing: { writing = $0 }) { new in model.act { $0.setMemo(item.id, sub: sub.id, new) } }
+        }
+    }
+
+    private var row: some View {
         let status = e.status(of: sub)
-        HStack(alignment: .top, spacing: 6) {
+        return HStack(alignment: .top, spacing: 6) {
             Group {
                 if sub.suggestedBy == nil && !sub.done && !locked {
                     FocusButton(model: model, item: item, sub: sub, near: hovering, say: $hint).probe("subplay." + sub.name)
@@ -335,37 +367,37 @@ struct SubRow: View {
             }
             .padding(.top, -5).padding(.trailing, -6)
         }
-        .padding(.vertical, 10)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .contextMenu {
-            if !locked && sub.suggestedBy == nil {
-                if !sub.done {
-                    let focus = FocusAction(model: model, item: item, sub: sub)
-                    Button(focus.title, action: focus.perform)
-                }
-                Button(sub.done ? L("放回，接着做") : L("完成")) { act { $0.setSub(item.id, sub.id, done: !sub.done) } }
+    }
+
+    @ViewBuilder private var menu: some View {
+        let status = e.status(of: sub)
+        if !locked && sub.suggestedBy == nil {
+            if !sub.done {
+                let focus = FocusAction(model: model, item: item, sub: sub)
+                Button(focus.title, action: focus.perform)
             }
-            if let talk = status.talk { Button(L("打开对话")) { model.reveal(talk) } }
-            if !locked {
-                switch status {
-                case .done: EmptyView()
-                case .todo: Button(L("交给 Agent…"), action: hand)
-                case .suggested:
-                    Button(L("加入子任务")) { act { $0.acceptSub(item.id, sub.id) } }
-                    Button(L("忽略这条建议")) { act { $0.removeSub(item.id, sub.id) } }
-                case .queued, .opening:
-                    if let id = model.pendingLaunch(sub) { Button(L("复制命令")) { Launcher.copy(id) } }
-                    Button(L("收回")) { withAnimation(.snappy) { model.release(item, sub) } }
-                case .running, .waiting, .seen:
-                    if !sub.tucked { Button(L("收回")) { withAnimation(.snappy) { model.release(item, sub) } } }
-                }
-                if !sub.done && sub.suggestedBy == nil {
-                    Button(L("单独算一个任务")) { withAnimation(.snappy) { model.standAlone(item, sub) } }
-                }
-                Button(L("改名")) { renaming = true }
-                Button(L("删除"), role: .destructive) { act { $0.removeSub(item.id, sub.id) } }
+            Button(sub.done ? L("放回，接着做") : L("完成")) { act { $0.setSub(item.id, sub.id, done: !sub.done) } }
+        }
+        if let talk = status.talk { Button(L("打开对话")) { model.reveal(talk) } }
+        if !locked {
+            switch status {
+            case .done: EmptyView()
+            case .todo: Button(L("交给 Agent…"), action: hand)
+            case .suggested:
+                Button(L("加入子任务")) { act { $0.acceptSub(item.id, sub.id) } }
+                Button(L("忽略这条建议")) { act { $0.removeSub(item.id, sub.id) } }
+            case .queued, .opening:
+                if let id = model.pendingLaunch(sub) { Button(L("复制命令")) { Launcher.copy(id) } }
+                Button(L("收回")) { withAnimation(.snappy) { model.release(item, sub) } }
+            case .running, .waiting, .seen:
+                if !sub.tucked { Button(L("收回")) { withAnimation(.snappy) { model.release(item, sub) } } }
             }
+            if !sub.done && sub.suggestedBy == nil {
+                Button(L("单独算一个任务")) { withAnimation(.snappy) { model.standAlone(item, sub) } }
+            }
+            if canStartMemo { Button(L("写备注")) { writing = true } }
+            Button(L("改名")) { renaming = true }
+            Button(L("删除"), role: .destructive) { act { $0.removeSub(item.id, sub.id) } }
         }
     }
 
@@ -405,6 +437,7 @@ struct SubRow: View {
 
     private func actions(_ status: SubStatus) -> some View {
         HStack(spacing: 2) {
+            if canStartMemo { IconButton(icon: Icon.memo, hint: L("写备注"), say: $hint) { hint = nil; writing = true }.probe("subnote." + sub.name) }
             switch status {
             case .done:
                 EmptyView()
@@ -495,7 +528,7 @@ struct HandoffSheet: View {
             agents = Launcher.agents
             if !connected, let first = agents.first { agent = first.id }
             dir = model.dirs(for: item).first ?? ""
-            prompt = Waiting.brief(sub: sub.name, task: item.name, note: item.note)
+            prompt = Waiting.brief(sub: sub.name, task: item.name, memo: sub.memo)
         }
     }
 

@@ -147,22 +147,21 @@ enum SelfTest {
         check("输入窗拿到键盘", cap.isKeyWindow)
         check("打字时前台应用不变", front() == before, "\(before) -> \(front())")
         type("整理设计给同事", cap); await pause(0.1)
-        key(kVK_Tab, "\t", cap); await pause(0.15)
-        type("倾向方案 A，还差确认数据量", cap); await pause(0.15)
+        check("只有一个框，写要做什么", fields(cap).count == 1, "\(fields(cap).count)")
         shot(cap, "02-capture")
         key(kVK_Return, "\r", cap); await pause(0.3)
         check("回车后窗口关闭", d.capturePanel == nil)
         check("关窗后键盘还给原来的应用", front() == before && NSApp.isActive == activeBefore && NSApp.keyWindow == nil, "\(front()) \(NSApp.isActive)")
         check("菜单栏写着插入任务和要回的当前专注", barIs(16...16, "整理设计给同事 ↩ kb-unanswered"), bar())
-        check("留的话记在当前专注上", m.engine.main?.note == "倾向方案 A，还差确认数据量", m.engine.main?.note ?? "nil")
         shot(d.statusItem.button!.window!, "03-bar-insert")
         main.close()
 
         print("插入任务期间：菜单栏小窗")
         d.toggleClock(); await pause(0.35)
         check("打开小窗时，光标不自动进输入框", !(d.clockPanel.firstResponder is NSTextView), "\(String(describing: d.clockPanel.firstResponder))")
+        let untouched = m.state.items
         key(kVK_ANSI_X, "x", d.clockPanel); await pause(0.1)
-        check("随手敲键不会盖掉写好的话", m.engine.main?.note == "倾向方案 A，还差确认数据量", m.engine.main?.note ?? "nil")
+        check("随手敲键什么也不会改", m.state.items == untouched)
         check("点菜单栏展开小窗", d.clockPanel.isVisible, "key=\(d.clockPanel.isKeyWindow) frame=\(d.clockPanel.frame)")
         check("第一次展开就真的显示出来", onScreen(d.clockPanel).hasPrefix("在屏幕上") && d.clockPanel.frame.width == 400 && d.clockPanel.frame.height > 200, "\(d.clockPanel.frame)")
         shot(d.clockPanel, "04-running-insert")
@@ -171,7 +170,7 @@ enum SelfTest {
         print("快捷键：返回")
         pressHotKey(); await pause(0.4)
         check("一按就返回当前专注", m.state.insertion == nil && barIs(16...16, "kb-unanswered"), bar())
-        check("出现“做到”提示，且不抢键盘", d.returnPanel?.isVisible == true && d.returnPanel?.isKeyWindow == false)
+        check("出现“回到”提示，且不抢键盘", d.returnPanel?.isVisible == true && d.returnPanel?.isKeyWindow == false)
         if let r = d.returnPanel { shot(r, "05-return") }
 
         print("快捷键：稍后做")
@@ -202,8 +201,6 @@ enum SelfTest {
         check("选 metrics 当下一轮专注，图标变红", m.engine.next.map { $0.name == "metrics" && m.ball($0) == .next } == true, m.engine.next?.name ?? "nil")
         await clickField(0, d.clockPanel)
         check("点输入框时才拿键盘", d.clockPanel.isKeyWindow)
-        selectAll(d.clockPanel); type("数据量已确认，等评审", d.clockPanel); await pause(0.2)
-        check("边写边存", m.engine.main?.note == "数据量已确认，等评审", m.engine.main?.note ?? "nil")
         shot(d.clockPanel, "07-chosen")
         await tap("pop.rest", d.clockPanel)
         check("点结束并休息，小窗收起", m.state.phase == .resting && !d.clockPanel.isVisible, "\(m.state.phase)")
@@ -742,9 +739,12 @@ enum SelfTest {
         print("放着等 Agent 来取")
         let repo = URL(fileURLWithPath: home).appendingPathComponent("repo").path
         try! FileManager.default.createDirectory(atPath: repo + "/.git", withIntermediateDirectories: true)
-        m.act { $0.claim(dir: repo, to: metrics().id) }; await pause(0.3)
+        let memo = "照上次的格式\n别漏了 \"$HOME\"、`id` 和 it's 这种" // 带引号、像命令的，也要原样送到
+        m.act { $0.claim(dir: repo, to: metrics().id); $0.setMemo(metrics().id, sub: sub("整理发版清单")!.id, memo) }; await pause(0.3)
         await tap("hand.整理发版清单", w); await pause(0.5)
         guard let sheet = w.attachedSheet else { check("弹出交给 Agent", false); return }
+        func words(_ v: NSView) -> [String] { ((v as? NSTextView).map { [$0.string] } ?? []) + v.subviews.flatMap(words) }
+        check("交代的话里已经带上这个子任务的备注，发出前看得到", words(sheet.contentView!).contains { $0.contains("备注：" + memo) && !$0.contains("只差整理上线说明") }, "\(words(sheet.contentView!))")
         shot(sheet, "31-handoff")
         await tap("sheet.queue", sheet); await pause(0.6)
         check("显示等 Agent 来取", status("整理发版清单") == .queued(dir: repo), "\(String(describing: status("整理发版清单")))")
@@ -752,7 +752,9 @@ enum SelfTest {
         check("命令行里看得到，别的目录看不到", listed.contains("metrics / 整理发版清单") && !cli(["tasks", "--dir", "/w/other"]).contains("metrics"), listed)
         let code = String(listed.prefix(4))
         let got = cli(["take", code, "--session", "p1", "--agent", "claude"])
-        check("领到了交代的话", got.contains("请完成这个子任务：整理发版清单") && got.contains("只差整理上线说明"), got)
+        check("领到了交代的话", got.contains("请完成这个子任务：整理发版清单") && got.contains("它属于任务：metrics"), got)
+        check("领到的也带着这个子任务的备注", got.contains("备注：" + memo), got)
+        check("任务的备注不发给 Agent", metrics().memo == "只差整理上线说明" && !got.contains("只差整理上线说明"), got)
         check("第二个来领，说已经没有了", cli(["take", code, "--session", "p2"]).contains("可能已经被领走"))
         check("变成 AI 处理中", await until(3) { if case .running = status("整理发版清单") { return true } else { return false } })
         _ = cli(["suggest", code, "补一张关系图"])
@@ -772,12 +774,14 @@ enum SelfTest {
         print("现在打开对话")
         let main = m.engine.main?.name
         _ = cli(["connect", "claude"])
+        m.act { $0.setMemo(metrics().id, sub: sub("补一张关系图")!.id, memo) }; await pause(0.3)
         await tap("hand.补一张关系图", w); await pause(0.5)
         guard let sheet2 = w.attachedSheet else { check("弹出交给 Agent", false); return }
         await tap("sheet.send", sheet2)
         check("对话自己来报到，变成 AI 处理中", await until(10) { if case .running = status("补一张关系图") { return true } else { return false } }, "\(String(describing: status("补一张关系图")))")
         let args = (try? String(contentsOfFile: home + "/claude-args", encoding: .utf8)) ?? ""
         check("在选的目录里打开，带上单独的 worktree 和交代的话", args.hasPrefix(repo + "\n--worktree\njuggle-") && args.contains("\n--\n请完成这个子任务：补一张关系图"), args)
+        check("备注原样送到 Agent 手里", args.contains("备注：" + memo) && !args.contains("只差整理上线说明"), args)
         check("不抢当前专注，等着打开的那份用完就删", m.engine.main?.name == main && (try? FileManager.default.contentsOfDirectory(atPath: home + "/launch")) == [])
 
         print("日期和重复")
@@ -937,7 +941,7 @@ enum SelfTest {
             let first = m.state.items[0], day = Calendar.current.date(byAdding: .day, value: -20, to: Date())! // 有过了日期的，那句话才出来
             m.act { $0.setDue(first.id, Engine.day(day)) }; await tap("plan.calendar", w); await tap("plan.next", w); page(w, "small-plan-calendar")
             m.act { $0.setDue(first.id, first.due) }; m.schedule = SchedulePage(); await tap("section.now", w)
-            w.setContentSize(NSSize(width: 960, height: 760)) // 最小的窗口里它在底下，要滚才看得到
+            w.setContentSize(NSSize(width: 960, height: 840)) // 最小的窗口里它在底下，要滚才看得到
             await pause(0.4); await tap("hand.Fix totals", w)
             for _ in 0..<30 where w.attachedSheet == nil { await pause(0.1) }
             await pause(0.4)
@@ -1443,6 +1447,63 @@ enum SelfTest {
         check("拖到右边打开着的任务上，也归到它下面", it("metrics")?.subs.map(\.name) == ["flowboard"] && shows("head.check.metrics"))
         await tap("undo", w)
 
+        print("备注")
+        check("以前写的“做到哪了”，并进了备注", it("metrics")?.memo == "只差整理上线说明")
+        await tap("card.metrics", w); m.act { $0.setMemo(metrics.id, "") }; await pause(0.2); await tap("memo", w)
+        let low = Probe.frame("memo")!.height
+        type("链接：https://x.test/spec", w); enter(w); enter(w); type("上线前要先问设计，确认首页的数据口径，再约一次评审，时间定在周四下午，地点还没有定下来", w); await pause(0.4)
+        let memo = "链接：https://x.test/spec\n\n上线前要先问设计，确认首页的数据口径，再约一次评审，时间定在周四下午，地点还没有定下来"
+        check("回车是换行，边写边存，写多长就多高", it("metrics")?.memo == memo && Probe.frame("memo")!.height > low + 30, "\(it("metrics")?.memo ?? "") \(low) \(Probe.frame("memo")!.height)")
+        shot(w, "97-memo")
+        let box = w.firstResponder as? NSTextView
+        box?.setMarkedText("zhong", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0)); await pause(0.2)
+        check("输入法还没选字时，不存拼音", it("metrics")?.memo == memo && box?.string.hasSuffix("zhong") == true)
+        box?.insertText("终稿", replacementRange: NSRange(location: NSNotFound, length: 0)); await pause(0.2)
+        check("选好了才存", it("metrics")?.memo == memo + "终稿", it("metrics")?.memo ?? "")
+        box?.undoManager?.undo(); await pause(0.2); check("能撤销", it("metrics")?.memo != memo + "终稿")
+        m.act { $0.setMemo(metrics.id, memo) }; await pause(0.2); check("别处改了，这里跟着变", box?.string == memo)
+        await drag("card.flowboard", to: "memo", w)
+        check("任务拖到备注上放开，是归类，不会变成一段字", it("metrics")?.subs.map(\.name) == ["flowboard"] && it("metrics")?.memo == memo, "\(it("metrics")?.memo ?? "")")
+        await tap("undo", w); m.act { $0.setMemo(metrics.id, "") }; await tap("memo", w)
+        let quick = String((0..<300).map { Character(UnicodeScalar(0x4E00 + $0)!) })
+        for (i, ch) in quick.enumerated() { type(String(ch), w); if i % 3 != 0 { await pause(Double(i % 7) * 0.001) } } // 长短不一，好落在存盘和重画之间
+        await pause(0.4)
+        check("打得再快也不丢字", it("metrics")?.memo == quick && (w.firstResponder as? NSTextView)?.string == quick, "\(it("metrics")?.memo.count ?? 0) / 300")
+        let full = Probe.frame("memo")!.height; enter(w); enter(w); await pause(0.3)
+        check("末尾的空行也给地方", Probe.frame("memo")!.height > full + 20)
+        m.act { $0.setMemo(metrics.id, memo) }; await tap("card.flowboard", w); await pause(0.3)
+        check("换个任务，备注是它自己的，空着", it("flowboard")?.memo == "" && Probe.frame("memo").map { abs($0.height - low) < 1 } == true)
+        shot(w, "97-memo-empty")
+        await tap("card.metrics", w); m.act { $0.removeItem(metrics.id) }; await tap("section.done", w); await tap("card.metrics", w); await pause(0.3); shot(w, "97-memo-done")
+        check("做完的还看得到备注，不能改", !shows("memo") && m.state.done.last?.item.memo == memo)
+        m.act { $0.undoRemove(); $0.setMemo(metrics.id, "") }; await tap("section.now", w)
+
+        print("子任务的备注")
+        m.act { $0.addSub(metrics.id, "写上线说明"); $0.addSub(metrics.id, "约评审") }; await tap("card.metrics", w); await pause(0.3)
+        func memos() -> [String]? { it("metrics")?.subs.map(\.memo) }
+        check("没写过的只有一个图标，不占地方", shows("subnote.写上线说明") && !shows("submemo.写上线说明")); shot(w, "97-submemo-none")
+        await tap("subnote.写上线说明", w); await pause(0.2)
+        check("点一下就能写，光标已经在里面，图标收起来", shows("submemo.写上线说明") && !shows("subnote.写上线说明") && w.firstResponder is NSTextView && !shows("submemo.约评审"))
+        let thin = Probe.frame("submemo.写上线说明")?.height ?? 0
+        type("照上次那份的格式", w); enter(w); type("回滚步骤要单独写一段，写清谁来按、按哪个、多久能恢复，最后附上值班表", w); await pause(0.3)
+        let sub0 = "照上次那份的格式\n回滚步骤要单独写一段，写清谁来按、按哪个、多久能恢复，最后附上值班表"
+        check("能写好几行，边写边存，只记在它自己上", memos() == [sub0, ""] && it("metrics")?.memo == "" && (Probe.frame("submemo.写上线说明")?.height ?? 0) > thin + 20, "\(String(describing: memos()))")
+        await tap("subnote.约评审", w); await pause(0.3)
+        check("写好的一直显示着", shows("submemo.写上线说明") && shows("submemo.约评审")); shot(w, "97-submemo")
+        await tap("memo", w); await pause(0.3)
+        check("点开没写就走，收起来，图标回来", !shows("submemo.约评审") && shows("subnote.约评审") && shows("submemo.写上线说明"))
+        await choose(["写备注"], on: "subcheck.约评审", w); await pause(0.4)
+        check("右键也能写", shows("submemo.约评审") && w.firstResponder is NSTextView)
+        type("周四下午", w); await pause(0.2); selectAll(w); (w.firstResponder as? NSTextView)?.deleteBackward(nil); await pause(0.3)
+        check("写着写着删空了，框还在，不会突然没了", memos() == [sub0, ""] && shows("submemo.约评审"))
+        (w.firstResponder as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:))); await pause(0.3)
+        check("按 Esc 写完，空着就收起来", !shows("submemo.约评审") && !(w.firstResponder is NSTextView))
+        await drag("card.flowboard", to: "submemo.写上线说明", w)
+        check("任务拖到子任务的备注上，也是归类", it("metrics")?.subs.map(\.name) == ["写上线说明", "约评审", "flowboard"] && memos() == [sub0, "", ""])
+        await tap("undo", w); await tap("subcheck.写上线说明", w); await pause(0.3)
+        check("勾掉的还看得到备注", shows("submemo.写上线说明")); shot(w, "97-submemo-done")
+        m.act { e in for s in e.item(metrics.id)!.subs { e.removeSub(metrics.id, s.id) } }; await pause(0.2)
+
         print("拖进去以后，点收回")
         m.act { $0.agentSaid(session: "p1", agent: "claude", dir: "/w/postcard", at: Date()); $0.agentStopped(session: "p1", agent: "claude", dir: "/w/postcard", text: "好了", at: Date()); $0.play(kb.id) }
         await pause(0.4); await drag("card.postcard", to: "card.metrics", w)
@@ -1486,6 +1547,28 @@ enum SelfTest {
             check("\(title)：任务往上走，那一栏不动", abs(moved - 400) < 2 && now == stat, "\(moved) \(String(describing: now)) \(stat)")
             check("\(title)：那一栏和任务一样宽，一直盖到窗口顶", Probe.frame("list.top") == top && top.maxY >= w.contentView!.bounds.height && abs((top.minX + 18) - row.at.minX) < 1 && abs((top.maxX - 18) - row.at.maxX) < 1, "\(top) \(row.at)")
         }
+
+        print("双击小窗里的任务，去任务面板里看它")
+        func inList(_ n: String) -> Bool { // 在看得见的地方：标题那一栏下面、计时条上面
+            guard let c = Probe.frame("card." + n), let mid = Probe.frame("middle"), let head = Probe.frame("list.top") else { return false }
+            return c.maxY <= head.minY + 61 && c.minY >= mid.minY + 60
+        }
+        await tap("section.now", w); await pause(0.3)
+        if let row = Probe.frame("card.metrics"), let list = lists(w.contentView!).first(where: { $0.convert($0.bounds, to: nil).contains(CGPoint(x: row.midX, y: row.midY)) }) {
+            list.contentView.scroll(to: CGPoint(x: 0, y: list.documentView!.frame.height - list.contentView.bounds.height)); list.reflectScrolledClipView(list.contentView); await pause(0.4)
+        }
+        check("先把列表翻到最下面，看不见它", !inList("metrics"))
+        d.showClock(auto: true); await pause(0.5)
+        await double("pop.name.metrics", d.clockPanel)
+        check("双击名字：小窗收起，右边是它，列表滚回到它", !d.clockPanel.isVisible && m.section == .now && shows("head.check.metrics") && inList("metrics"), "\(d.clockPanel.isVisible) \(String(describing: Probe.frame("card.metrics")))")
+        await tap("section.settings", w); d.showClock(auto: true); await pause(0.5)
+        await double("pop.name.flowboard", d.clockPanel)
+        check("面板停在设置时，也换到它那一栏", !d.clockPanel.isVisible && m.section == .now && shows("head.check.flowboard") && inList("flowboard"), "\(m.section)")
+        d.showClock(auto: true); await pause(0.5); await double("pop.held", d.clockPanel)
+        check("双击顶上当前专注的，也一样", !d.clockPanel.isVisible && shows("head.check.\(m.engine.main?.name ?? "")"), m.engine.main?.name ?? "")
+        await tap("section.plan", w); await tap("plan.calendar", w); d.showClock(auto: true); await pause(0.5); await double("pop.name.metrics", d.clockPanel)
+        check("面板停在日历时，换成列表，右边是它", !d.clockPanel.isVisible && m.schedule.kind == .list && shows("head.check.metrics") && Probe.frame("card.metrics") != nil, "\(m.section) \(m.schedule)")
+        shot(w, "99-from-pop")
         w.close()
     }
 
@@ -1580,6 +1663,17 @@ enum SelfTest {
         NSApp.postEvent(ev(.leftMouseUp), atStart: false)
         NSApp.sendEvent(ev(.leftMouseDown))
         await pause(0.45)
+    }
+
+    /// 双击控件的正中间
+    static func double(_ name: String, _ w: NSWindow) async {
+        guard let f = Probe.frame(name) else { check("找到 \(name)", false, "\(Probe.names)"); return }
+        for n in 1...2 { for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            NSApp.sendEvent(NSEvent.mouseEvent(with: t, location: CGPoint(x: f.midX, y: f.midY), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: 1)!)
+            await pause(0.04)
+        } }
+        await pause(0.7)
     }
 
     /// 从事件队列走，会经过监听

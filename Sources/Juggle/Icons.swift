@@ -10,6 +10,7 @@ enum Icon {
     static let later = "tray.and.arrow.down"
     static let add = "plus"
     static let ignore = "xmark"
+    static let memo = "note.text"
     static let hand = "paperplane"
     static let copy = "doc.on.doc"
     static let move = "folder"

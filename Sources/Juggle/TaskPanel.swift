@@ -135,8 +135,11 @@ struct TaskPanelView: View {
     }
 
     private func list(_ all: [Item], _ selected: UUID?) -> some View {
-        ScrollViewReader { to in
-            rows(all, selected).onAppear { if let picked { to.scrollTo(picked) } } // 从报表里打开的可能在很下面
+        let target = model.detailRequest?.id ?? picked
+        return ScrollViewReader { to in
+            rows(all, selected)
+                .onAppear { if let target { to.scrollTo(target) } } // 从报表、小窗里打开的可能在很下面
+                .onChange(of: model.detailRequest) { _, new in if let new, new.action == .open { to.scrollTo(new.id, anchor: .center) } } // 放中间，免得被顶上那一栏盖住
         }
     }
 

@@ -6,7 +6,7 @@ public struct Waiting {
     public let id: UUID
     public let name: String
     public let task: String
-    let note: String
+    let memo: String
     let dir: String?
 
     public struct Problem: Error { public let message: String }
@@ -15,8 +15,8 @@ public struct Waiting {
     public var code: String { String(id.uuidString.prefix(4)).lowercased() }
 
     private struct Saved: Decodable {
-        struct Task: Decodable { let name: String; let note: String?; let subs: [Sub]? }
-        struct Sub: Decodable { let id: UUID; let name: String; let done: Bool?; let suggestedBy: String?; let queuedDir: String? }
+        struct Task: Decodable { let name: String; let subs: [Sub]? }
+        struct Sub: Decodable { let id: UUID; let name: String; let memo: String?; let done: Bool?; let suggestedBy: String?; let queuedDir: String? }
         let items: [Task]
         let later: [Task]?
     }
@@ -26,7 +26,7 @@ public struct Waiting {
               let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return [] }
         return (saved.items + (saved.later ?? [])).flatMap { t in
             (t.subs ?? []).filter { $0.done != true && $0.suggestedBy == nil }
-                .map { Waiting(id: $0.id, name: $0.name, task: t.name, note: t.note ?? "", dir: $0.queuedDir) }
+                .map { Waiting(id: $0.id, name: $0.name, task: t.name, memo: $0.memo ?? "", dir: $0.queuedDir) }
         }
     }
 
@@ -58,11 +58,11 @@ public struct Waiting {
     public func unclaim() { Self.unclaim(id) }
     public static func unclaim(_ id: UUID) { try? FileManager.default.removeItem(at: Home.claims.appendingPathComponent(id.uuidString)) }
 
-    public var brief: String { forAgent("已领取。") + "\n" + Self.brief(sub: name, task: task, note: note) }
+    public var brief: String { forAgent("已领取。") + "\n" + Self.brief(sub: name, task: task, memo: memo) }
 
-    /// 交代给 Agent 的话
-    public static func brief(sub: String, task: String, note: String) -> String {
-        L("请完成这个子任务：{1}", sub) + "\n\n" + L("它属于任务：{1}", task) + (note.isEmpty ? "" : "\n" + L("目前做到：{1}", note))
+    /// 交代给 Agent 的话。带上子任务自己的备注；任务的备注是写给自己看的，不带
+    public static func brief(sub: String, task: String, memo: String) -> String {
+        L("请完成这个子任务：{1}", sub) + "\n\n" + L("它属于任务：{1}", task) + (memo.isEmpty ? "" : "\n\n" + L("备注：{1}", memo))
             + "\n\n" + L("只做这一个子任务。做完后停下来，最后一句写清结果，或者需要我决定什么。")
     }
 }

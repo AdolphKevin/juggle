@@ -43,9 +43,9 @@ scene("一轮走完") {
     e.glance(flow)
     check("顺带看过之后算刚看过", e.unseen(e.item(flow)!) == 0)
     check("最久没看的排最前", e.sortedItems.first?.name == "metrics")
-    e.setNote(kb, "  倾向方案 A \n"); e.chooseMain(metrics); e.rest(now: at(26))
+    e.setMemo(kb, "  倾向方案 A \n"); e.chooseMain(metrics); e.rest(now: at(26))
     check("手动结束后马上休息 5 分钟", e.state.phase == .resting && e.state.restEnd == at(31))
-    check("休息中，留的话还在", tick(e, 30.9) == nil && e.item(kb)?.note == "倾向方案 A")
+    check("休息中，写的备注还在", tick(e, 30.9) == nil && e.item(kb)?.memo == "倾向方案 A")
     check("休息 5 分钟后等人回来，不自动开始", tick(e, 31) == .restEnded && e.state.phase == .ready)
     check("放着不管也不会自己开始", tick(e, 90) == nil && e.state.phase == .ready)
     e.startClock(now: at(90))
@@ -54,12 +54,12 @@ scene("一轮走完") {
 
 scene("插入任务") {
     let (e, _, kb, _) = fresh()
-    e.chooseMain(kb); e.startClock(now: t0); e.setNote(kb, "还差确认数据量")
+    e.chooseMain(kb); e.startClock(now: t0); e.setMemo(kb, "还差确认数据量")
     let end = e.state.end
     check("插入任务后当前专注不变、计时不停", e.doNow("整理设计") && e.state.insertion == "整理设计" && e.state.mainID == kb && e.state.end == end)
     check("只能插一层，再来的进稍后做", !e.doNow("订机票") && e.state.insertion == "整理设计" && e.state.later.map(\.name) == ["订机票"])
     e.returnToMain(at: at(3))
-    check("返回当前专注，那句话还在", e.state.insertion == nil && e.main?.note == "还差确认数据量")
+    check("返回当前专注，备注还在", e.state.insertion == nil && e.main?.memo == "还差确认数据量")
     check("完成的插入任务，算进今天已完成", e.doneToday(at(4)).map(\.item.name) == ["整理设计"])
     e.undoReturn()
     check("按错了能回到插入任务，已完成里也撤掉", e.state.insertion == "整理设计" && e.doneToday(at(4)).isEmpty)
@@ -375,15 +375,15 @@ scene("Agent：休息时开口") {
 
 scene("归到任务下，成为子任务") {
     let (e, flow, kb, metrics) = fresh()
-    e.setNote(metrics, "差说明"); e.play(kb, at: t0); e.agentSaid(session: "a", agent: "c", dir: "/w/new", at: at(5))
+    e.setMemo(metrics, "差说明"); e.play(kb, at: t0); e.agentSaid(session: "a", agent: "c", dir: "/w/new", at: at(5))
     let id = e.state.items[3].id
-    e.setNote(id, "倾向 A"); let own = e.addSub(id, "补测试")!
+    e.setMemo(id, "倾向 A"); let own = e.addSub(id, "补测试")!
     e.tuck(id, under: metrics, at: at(15))
     let sub = e.mainSub
     check("正专注着它：换成专注那个任务的这个子任务，这一轮照常", e.item(id) == nil && e.main?.id == metrics && sub?.name == "new" && e.state.phase == .running && e.state.end == at(25))
     check("专注过的时间跟过去，任务上是合计", e.toms(sub!, now: at(20)).map(\.seconds) == [900] && e.toms(e.item(metrics)!, now: at(20)).map(\.seconds) == [900] && e.dials(e.item(metrics)!, now: at(20)).count == 1)
     check("今天专注的总数不变，原来那个的也没动", e.focusToday(at(20)) == 1200 && e.toms(e.item(kb)!, now: at(20)).map(\.seconds) == [300])
-    check("它自己的子任务、写的话都带过去", e.item(metrics)?.subs.map(\.id).contains(own) == true && e.item(metrics)?.note == "差说明；倾向 A")
+    check("它自己的子任务带过去，备注跟着它，各写各的", e.item(metrics)?.subs.map(\.id).contains(own) == true && e.item(metrics)?.memo == "差说明" && e.mainSub?.memo == "倾向 A")
     e.agentStopped(session: "a", agent: "c", dir: "/w/new", text: "好了", at: at(16))
     check("对话算这个子任务的，停下来任务也是等你处理", { if case .waiting = e.status(of: e.mainSub!) { return true } else { return false } }() && e.status(metrics) == .waiting(since: at(16), text: "好了"))
     e.setTitle(session: "a", "指标口径核对")
@@ -750,6 +750,34 @@ scene("日历里看以前的") {
     check("只露出一截的也算，不在这些天里的不给", list(3, 6) == ["12-23~01-01 迁移数据"] && list(-28, -20) == ["12-03~12-03 很早以前 完"], "\(list(3, 6)) \(list(-28, -20))")
 }
 
+scene("备注") {
+    let (e, flow, kb, _) = fresh(at(-1))
+    func reload() -> Engine { Engine(state: try! JSONDecoder().decode(State.self, from: JSONEncoder().encode(e.state))) }
+    let mine = "链接：https://x.test/a\n\n要先问设计"
+    e.setMemo(kb, "\n " + mine + " \n"); let s = e.addSub(kb, "查资料")!; e.addSub(kb, "写初稿"); e.setMemo(kb, sub: s, " 先看第三章\n再看附录 ")
+    check("任务、子任务都能写好几行，中间的空行留着", e.item(kb)?.memo == mine && e.item(kb)?.subs.map(\.memo) == ["先看第三章\n再看附录", ""])
+    check("存盘再读回来还在", reload().item(kb)?.memo == mine && reload().item(kb)?.subs == e.item(kb)?.subs)
+    func old(_ json: String) -> Item? { try? JSONDecoder().decode(Item.self, from: Data(#"{"id":"\#(UUID())","name":"旧的"\#(json)}"#.utf8)) }
+    check("以前写的“做到哪了”并进备注，都有的接在后面，都没有的是空的", old(#","note":"差验收""#)?.memo == "差验收" && old(#","note":"差验收","memo":"看文档""#)?.memo == "看文档\n差验收" && old(#","note":"""#)?.memo == "" && old("")?.memo == "")
+    let was = #","subs":[{"id":"\#(UUID())","name":"归来的","was":{"later":false,"item":{"id":"\#(UUID())","name":"归来的","note":"写到一半"}}}]"#
+    check("以前归过来的子任务，备注用它原来那份", old(was)?.subs.first?.memo == "写到一半")
+
+    e.setMemo(flow, "那边的"); let t = e.tuck(kb, under: flow, at: at(1))!
+    check("归到别的任务下，备注跟着它自己，那边的不动", e.item(flow)?.memo == "那边的" && e.item(flow)?.subs.map(\.memo) == [mine, "先看第三章\n再看附录", ""])
+    e.untuck(t); check("撤销，备注跟回来", e.item(flow)?.memo == "那边的" && e.item(kb)?.memo == mine && e.item(kb)?.subs.first?.memo == "先看第三章\n再看附录")
+    e.tuck(kb, under: flow, at: at(2)); e.setMemo(flow, sub: kb, "归过去以后改的"); e.standAlone(kb, from: flow, at: at(3))
+    check("归过去以后改了备注，收回时带着改过的", e.item(flow)?.memo == "那边的" && e.item(kb)?.memo == "归过去以后改的" && e.item(kb)?.subs.first?.memo == "先看第三章\n再看附录")
+    let hand = e.addSub(flow, "手写的")!; e.setMemo(flow, sub: hand, "单独的"); e.standAlone(hand, from: flow, at: at(4))
+    check("子任务单独算一个任务，备注也带走", e.item(hand)?.memo == "单独的")
+
+    e.setRepeat(kb, .week, now: at(6)); e.removeItem(kb, at: at(7))
+    let next = e.state.later.last { $0.name == "kb-unanswered" }!
+    check("重复的任务，下一次带着备注，子任务的也带着", next.memo == "归过去以后改的" && next.subs.map(\.memo) == ["先看第三章\n再看附录", ""])
+    e.reopen(kb, at: at(8)); check("没动过的下一次，放回这一次时撤掉", e.task(next.id) == nil)
+    e.removeItem(kb, at: at(9)); e.setMemo(next.id, sub: next.subs[1].id, "下次要记得"); e.reopen(kb, at: at(10))
+    check("下一次写过新备注的，不会跟着撤掉", e.task(next.id)?.subs[1].memo == "下次要记得" && e.item(kb) != nil)
+}
+
 scene("归错了能撤销") {
     /// 不管先后，只看内容。归过去的那一刻结过一次账，所以专注记录按任务合起来比
     func same(_ a: State, _ b: State) -> Bool {
@@ -759,7 +787,7 @@ scene("归错了能撤销") {
             && Set(a.mainsThisClock) == Set(b.mainsThisClock) && sums(a) == sums(b)
     }
     let (e, flow, kb, metrics) = fresh(at(-1))
-    e.setNote(kb, "写到第二节"); e.setNote(flow, "差验收"); e.setDeadline(kb, Engine.day(at(3 * 1440)), now: t0); e.setRemind(kb, at(500))
+    e.setMemo(kb, "写到第二节"); e.setMemo(flow, "差验收"); e.setDeadline(kb, Engine.day(at(3 * 1440)), now: t0); e.setRemind(kb, at(500))
     let one = e.addSub(kb, "查资料")!; let two = e.addSub(kb, "写初稿")!; e.claim(dir: "/w/kb", to: kb)
     e.agentSaid(session: "a", agent: "claude", dir: "/w/kb", at: at(0)); _ = e.hand(kb, two, to: "claude", at: at(1))
     e.play(kb, sub: one, at: at(4)); e.play(metrics, at: at(9)); e.play(kb, at: at(12))
@@ -771,9 +799,9 @@ scene("归错了能撤销") {
     check("撤销：日期、提醒、备注、子任务、对话、派出去的都回去，还专注着它", same(now, plain))
     e.stop(at: at(20)); check("这一段时间全算它的，一分钟没少", Int(e.ownToms(e.task(kb)!).reduce(0) { $0 + $1.seconds } / 60) == 4 + 8 && e.ownToms(e.task(flow)!).isEmpty && e.focusToday(at(20)) == 20 * 60)
 
-    let u = e.tuck(kb, under: flow, at: at(21))!; e.setNote(flow, "改过了"); e.setSub(flow, one, done: true, at: at(22)); e.play(flow, sub: two, at: at(23))
+    let u = e.tuck(kb, under: flow, at: at(21))!; e.setMemo(flow, "改过了"); e.setSub(flow, one, done: true, at: at(22)); e.play(flow, sub: two, at: at(23))
     e.agentSaid(session: "a", agent: "claude", dir: "/w/kb", at: at(24)); e.untuck(u)
-    check("归过去以后又动过的，跟着它回来；那边自己改的留着", e.main?.id == kb && e.task(kb)?.subs.map(\.done) == [true, false] && e.task(flow)?.note == "改过了" && e.task(flow)?.subs.isEmpty == true && e.owner(session: "a", dir: "/w/kb") == kb)
+    check("归过去以后又动过的，跟着它回来；那边自己改的留着", e.main?.id == kb && e.task(kb)?.subs.map(\.done) == [true, false] && e.task(flow)?.memo == "改过了" && e.task(flow)?.subs.isEmpty == true && e.owner(session: "a", dir: "/w/kb") == kb)
     e.stop(at: at(40))
 
     e.addLater("想想明年"); e.addLater("年会节目"); let (l1, l2) = (e.state.later[0].id, e.state.later[1].id)
@@ -786,7 +814,7 @@ scene("归错了能撤销") {
     let kept = e.focusToday(at(70)), mine = Int(e.toms(e.task(flow)!, now: at(70)).reduce(0) { $0 + $1.seconds }); let raw = try! JSONEncoder().encode(e.state)
     let later = Engine(state: try! JSONDecoder().decode(State.self, from: raw)); later.standAlone(kb, from: flow, at: at(600))
     let was = dirs.items.first { $0.id == kb }!, out = later.item(kb)
-    check("过了很久、重开过应用，还能收回：日期、截止、备注、目录、自己的子任务都照原样", out.map { [$0.due, $0.deadline] == [was.due, was.deadline] && $0.note == was.note && $0.dirs == was.dirs && $0.subs.map(\.id) == was.subs.map(\.id) } == true && later.task(flow)?.subs.isEmpty == true && later.task(flow)?.note == "改过了", "\(String(describing: later.task(flow)?.note))")
+    check("过了很久、重开过应用，还能收回：日期、截止、备注、目录、自己的子任务都照原样", out.map { [$0.due, $0.deadline] == [was.due, was.deadline] && $0.memo == was.memo && $0.memo == "写到第二节" && $0.dirs == was.dirs && $0.subs.map(\.id) == was.subs.map(\.id) } == true && later.task(flow)?.subs.isEmpty == true && later.task(flow)?.memo == "改过了", "\(String(describing: later.task(flow)?.memo))")
     check("对话跟着走，还是等你处理", later.owner(session: "a", dir: "/w/kb") == kb && later.status(kb) == .waiting(since: at(63), text: "好了") && later.talks(of: flow).isEmpty)
     check("时间也跟着走，总数不变", Int(later.toms(out!, now: at(600)).reduce(0) { $0 + $1.seconds }) == mine && later.toms(later.task(flow)!, now: at(600)).isEmpty && later.focusToday(at(70)) == kept, "\(mine)")
     check("归在别处时已经过点的提醒，不补响", out?.remind == at(500) && later.takeReminders(at(601)).isEmpty)
@@ -839,7 +867,7 @@ scene("旧数据") {
         let raw = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
         func column(_ list: String, _ key: String) -> [String] { (raw[list] as? [[String: Any]] ?? []).map { $0[key] as? String ?? "" } }
         check("上一版存的数据能读出来，和原文件逐项一致", old != nil && !old!.items.isEmpty
-            && old!.items.map(\.name) == column("items", "name") && old!.items.map(\.note) == column("items", "note")
+            && old!.items.map(\.name) == column("items", "name") && old!.items.map(\.memo) == zip(column("items", "memo"), column("items", "note")).map { [$0, $1].filter { !$0.isEmpty }.joined(separator: "\n") }
             && old!.items.map(\.dirs) == (raw["items"] as! [[String: Any]]).map { $0["dirs"] as? [String] ?? [] }
             && old!.talks.map(\.id) == column("talks", "id") && old!.later.count == (raw["later"] as? [Any] ?? []).count
             && old!.phase.rawValue == raw["phase"] as? String)

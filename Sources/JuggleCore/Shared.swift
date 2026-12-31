@@ -24,7 +24,7 @@ public struct SharedTask: Codable, Identifiable, Equatable {
 
     public var id: UUID
     public var name: String
-    public var note: String
+    public var memo: String
     public var spot: Spot
     public var plan: Plan
     public var bell: Bell
@@ -38,6 +38,7 @@ public struct SharedTask: Codable, Identifiable, Equatable {
 public struct SharedSub: Codable, Identifiable, Equatable {
     public var id: UUID
     public var name: String
+    public var memo: String
     public var done: Bool
     public var suggestedBy: String?
 }
@@ -167,9 +168,10 @@ public extension Shared {
             home[s.id] = keep
             tasks[drop].subs.removeAll { $0.id == s.id }
         } }
-        // 一边归成了子任务，另一边还把它当任务改过或做完了：以归类为准，改的名字、做没做完带过去
+        // 一边归成了子任务，另一边还把它当任务改过或做完了：以归类为准，改的名字、写的备注、做没做完带过去
         for t in tasks { if let i = home[t.id], let k = tasks[i].subs.firstIndex(where: { $0.id == t.id }) {
             tasks[i].subs[k].name = t.name
+            if !t.memo.isEmpty { tasks[i].subs[k].memo = t.memo }
             if t.spot.place == .done { tasks[i].subs[k].done = true }
         } }
         tasks.removeAll { home[$0.id] != nil }
@@ -272,7 +274,7 @@ extension SharedTask {
         let later = t.editedAt > editedAt
         var out = self
         out.take(\.name, t, base, later: later)
-        out.take(\.note, t, base, later: later)
+        out.take(\.memo, t, base, later: later)
         // 一边做完了，另一边只是挪了挪，算做完
         out.take(\.spot, t, base, later: (t.spot.place == .done) == (spot.place == .done) ? t.spot.at > spot.at : t.spot.place == .done)
         out.take(\.plan, t, base, later: later)
@@ -291,6 +293,7 @@ private extension Shared {
         let out = lists(base, mine, theirs, same: ==) { b, m, t in
             var out = m
             out.take(\.name, t, b, later: later)
+            out.take(\.memo, t, b, later: later)
             out.take(\.done, t, b, later: later)
             out.take(\.suggestedBy, t, b, later: later)
             return out
@@ -379,7 +382,7 @@ public extension Engine {
             var it = mine[t.id] ?? subs[t.id]?.was?.item ?? Item(id: t.id, name: t.name, at: t.spot.at) // 在别处收回来的，目录还照原样
             if it.name != t.name { it.titleFrom = nil } // 在别处改过名，就不再跟着对话标题变
             it.name = t.name
-            it.note = t.note
+            it.memo = t.memo
             it.seenAt = t.seenAt
             it.editedAt = t.editedAt
             if t.spot.place != .done { it.placedAt = t.spot.at }
@@ -391,7 +394,7 @@ public extension Engine {
                 if subs[s.id] == nil, let was = mine[s.id] { (sub.titleFrom, sub.was) = (was.titleFrom, Origin(was, later: later.contains(was.id))) } // 在别处归过来的
                 if sub.name != s.name { sub.titleFrom = nil }
                 if s.done { sub.queuedDir = nil; sub.handedTo = nil }
-                (sub.name, sub.done, sub.suggestedBy) = (s.name, s.done, s.suggestedBy)
+                (sub.name, sub.memo, sub.done, sub.suggestedBy) = (s.name, s.memo, s.done, s.suggestedBy)
                 return sub
             }
             return it
@@ -443,9 +446,9 @@ extension Talk {
 
 extension SharedTask {
     init(_ it: Item, _ spot: Spot, next: UUID? = nil) {
-        self.init(id: it.id, name: it.name, note: it.note, spot: spot,
+        self.init(id: it.id, name: it.name, memo: it.memo, spot: spot,
                   plan: Plan(due: it.due, deadline: it.deadline, monthDay: it.monthDay, repeats: it.repeats), bell: Bell(at: it.remind, stage: it.reminded),
-                  subs: it.subs.map { SharedSub(id: $0.id, name: $0.name, done: $0.done, suggestedBy: $0.suggestedBy) },
+                  subs: it.subs.map { SharedSub(id: $0.id, name: $0.name, memo: $0.memo, done: $0.done, suggestedBy: $0.suggestedBy) },
                   nextTask: next, color: it.color, seenAt: it.seenAt, editedAt: it.editedAt)
     }
 }

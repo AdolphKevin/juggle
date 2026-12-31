@@ -48,20 +48,14 @@ struct ClockPanelView: View {
                 }
                 .contextMenu { if let main = engine.main { TaskMenu(model: model, item: main) } }
                 if let insertion = s.insertion { insertionRow(insertion) }
-                if let main = engine.main { NoteField(model: model, item: main, label: L("{1} 做到哪了？", main.name)) }
             case .between:
-                if let main = engine.main {
-                    titleRow(L("这一轮结束了"))
-                    NoteField(model: model, item: main, label: L("{1} 做到哪了？", main.name))
-                } else {
-                    titleRow(engine.toDo(model.now).isEmpty ? L("想专注做什么？") : L("接下来专注什么？"))
-                }
+                titleRow(engine.main != nil ? L("这一轮结束了") : engine.toDo(model.now).isEmpty ? L("想专注做什么？") : L("接下来专注什么？"))
             case .resting:
                 titleRow(L("休息一下"), timed: true)
-                lastAndNext
+                upNext
             case .ready:
                 titleRow(L("休息结束"))
-                lastAndNext
+                upNext
             }
         }
     }
@@ -103,8 +97,8 @@ struct ClockPanelView: View {
             }
         }
         .contentShape(Rectangle())
+        .onTapGesture(count: 2) { model.request(main, .open) }
         .contextMenu { TaskMenu(model: model, item: main) }
-        NoteField(model: model, item: main, label: s.insertion == nil ? nil : L("{1} 做到哪了", main.name))
     }
 
     /// 比下面列表里的大一号，中心对齐
@@ -125,22 +119,11 @@ struct ClockPanelView: View {
         }
     }
 
-    /// 刚才那个做到哪了，下一轮做哪个
-    @ViewBuilder private var lastAndNext: some View {
-        if let main = engine.main { NoteField(model: model, item: main, label: L("{1} 做到哪了？", main.name)) }
-        // 下面的列表里已经标出下一轮是哪个，这里只补列表里没有的
-        if let next = engine.next, s.phase == .ready || engine.nextSub != nil { nextLine(next) }
-    }
-
-    private func nextLine(_ next: Item) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    /// 下一轮做哪个。下面的列表里已经标出来了，这里只补列表里没有的
+    @ViewBuilder private var upNext: some View {
+        if let next = engine.next, s.phase == .ready || engine.nextSub != nil {
             Text(L("下一轮：{1}", engine.nextSub.map { next.name + " / " + $0.name } ?? next.name)).font(.system(size: 13))
-            if !next.note.isEmpty && next.id != s.mainID { noteLine(next.note) }
         }
-    }
-
-    private func noteLine(_ note: String) -> some View {
-        Text(L("做到：{1}", note)).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
     private func insertionRow(_ name: String) -> some View {
@@ -374,8 +357,7 @@ struct ItemRow: View {
                         .onSubmit { model.act { $0.rename(item.id, to: draft) }; renaming = false }
                         .onChange(of: nameFocused) { if !nameFocused { renaming = false } }
                 } else {
-                    Text(item.name).lineLimit(1).fontWeight(isNext ? .semibold : .regular)
-                        .onTapGesture(count: 2, perform: beginRename)
+                    Text(item.name).lineLimit(1).fontWeight(isNext ? .semibold : .regular).probe("pop.name." + item.name)
                 }
                 StateLine(model: model, item: item, isNext: isNext, place: model.engine.item(item.id) == nil ? L("稍后做") : nil).explained(by: hint)
             }
@@ -391,6 +373,7 @@ struct ItemRow: View {
         .background(hovering ? Color.primary.opacity(0.05) : .clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .onTapGesture(count: 2) { if !renaming { model.request(item, .open) } } // 去任务面板里看它的全部
         .contextMenu { TaskMenu(model: model, item: item, rename: beginRename) }
     }
 
@@ -433,30 +416,6 @@ struct TalkChoices: View {
     }
 }
 
-// MARK: - “做到哪了”输入框，边写边存
-
-struct NoteField: View {
-    @ObservedObject var model: AppModel
-    let item: Item
-    /// 不给就把问题写在输入框里
-    let label: String?
-    @SwiftUI.State private var text = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if let label { Text(label).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1) }
-            TextField(label == nil ? L("做到哪了？比如：倾向方案 A，还差确认数据量") : L("比如：倾向方案 A，还差确认数据量"), text: $text)
-                .textFieldStyle(.plain).font(.system(size: 13))
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .inset(Look.hollow)
-        }
-        .onAppear { text = item.note }
-        .onChange(of: item.id) { text = item.note }
-        .onChange(of: item.note) { if item.note != text.trimmed { text = item.note } }
-        .onChange(of: text) { if text.trimmed != item.note { model.act { $0.setNote(item.id, text) } } }
-    }
-}
-
 // MARK: - 快捷键小窗
 
 struct CaptureView: View {
@@ -464,31 +423,14 @@ struct CaptureView: View {
     var close: () -> Void
 
     @SwiftUI.State private var name = ""
-    @SwiftUI.State private var note = ""
-    @FocusState private var focus: Field?
-    private enum Field { case name, note }
-
-    /// 正在专注一个任务，新的会插到它前面，离开前可以留一句做到哪了
-    private var canInsert: Bool { model.engine.isClockOn && model.state.insertion == nil }
+    @FocusState private var focused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             TextField(L("要做什么？"), text: $name)
                 .textFieldStyle(.plain).font(.system(size: 20))
-                .focused($focus, equals: .name)
+                .focused($focused)
                 .onSubmit(submit)
-            if canInsert, let main = model.engine.main {
-                HStack(spacing: 8) {
-                    Text(L("{1} 做到哪了", main.name.clipped(20))).foregroundStyle(.secondary).layoutPriority(1)
-                    TextField(L("选填，按 Tab 填写"), text: $note)
-                        .textFieldStyle(.plain)
-                        .focused($focus, equals: .note)
-                        .onSubmit(submit)
-                }
-                .font(.system(size: 13))
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .inset(Look.hollow)
-            }
             HStack(spacing: 8) {
                 Text("Esc " + L("取消")).font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer()
@@ -499,29 +441,19 @@ struct CaptureView: View {
         }
         .padding(18)
         .frame(width: 460)
-        .onAppear {
-            note = model.engine.main?.note ?? ""
-            focus = .name
-        }
+        .onAppear { focused = true }
     }
 
     private func submit() {
         guard !name.trimmed.isEmpty else { return }
-        saveNote()
         model.act { $0.doNow(name) }
         close()
     }
 
     private func later() {
         guard !name.trimmed.isEmpty else { return }
-        saveNote()
         model.act { $0.addLater(name) }
         close()
-    }
-
-    private func saveNote() {
-        guard canInsert, let main = model.engine.main else { return }
-        model.act { $0.setNote(main.id, note) }
     }
 }
 
@@ -532,16 +464,10 @@ struct ReturnView: View {
     var close: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(model.engine.main.map { L("回到 {1}", $0.name) } ?? L("已完成〔单个任务〕"))
-                    .font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                if let note = model.engine.main?.note, !note.isEmpty {
-                    Text(L("做到：{1}", note)).font(.system(size: 13)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 16) {
+            Text(model.engine.main.map { L("回到 {1}", $0.name) } ?? L("已完成〔单个任务〕"))
+                .font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Button(L("还没完成")) { model.act { $0.undoReturn() }; close() }.buttonStyle(ChipStyle())
         }
         .padding(16)

@@ -51,6 +51,7 @@ public enum Repeat: String, Codable, CaseIterable {
 public struct Sub: Codable, Identifiable, Equatable {
     public var id = UUID()
     public var name: String
+    public var memo = ""
     public var done = false
     /// 哪个 Agent 建议的；你点了加入就清空
     public var suggestedBy: String?
@@ -75,6 +76,7 @@ public struct Sub: Codable, Identifiable, Equatable {
         handedTo = try c.decodeIfPresent(String.self, forKey: .handedTo)
         titleFrom = try c.decodeIfPresent(String.self, forKey: .titleFrom)
         was = try c.decodeIfPresent(Origin.self, forKey: .was)
+        memo = try c.decodeIfPresent(String.self, forKey: .memo) ?? was?.item.memo ?? "" // 子任务还没有备注时归过来的，用它原来那份
     }
 
     /// 原来是个任务，后来归过来的。0.1.3 和更早归的没记下原样，只认得出名字取自对话的
@@ -451,7 +453,7 @@ public extension Engine {
         }
     }
 
-    /// 重复任务完成后另起的下一次：番茄钟和子任务从头来
+    /// 重复任务完成后另起的下一次：番茄钟和子任务从头来，备注带着
     internal func successor(of it: Item, now: Date) -> Item? {
         guard let r = it.repeats, let due = it.due else { return nil }
         var n = Item(id: it.id.derived("next"), name: it.name, at: look(now), dirs: it.dirs)
@@ -459,7 +461,12 @@ public extension Engine {
         n.deadline = it.deadline.flatMap(Self.date).flatMap { Self.shift($0, from: due, to: n.due!) }.map(Self.day)
         n.monthDay = it.monthDay
         n.repeats = r
-        n.subs = it.subs.filter { $0.suggestedBy == nil }.map { Sub(id: $0.id.derived("next sub"), name: $0.name) }
+        n.memo = it.memo
+        n.subs = it.subs.filter { $0.suggestedBy == nil }.map { old in
+            var s = Sub(id: old.id.derived("next sub"), name: old.name)
+            s.memo = old.memo
+            return s
+        }
         n.remind = it.remind.flatMap { Self.shift($0, from: due, to: n.due!) }
         return n
     }

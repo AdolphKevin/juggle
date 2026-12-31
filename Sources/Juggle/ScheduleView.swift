@@ -129,7 +129,8 @@ struct ScheduleView: View {
                 }
                 .padding(.horizontal, 18).padding(.bottom, 8)
             }
-            .onAppear { if let selected { to.scrollTo(selected) } } // 从日历里打开的可能在很下面
+            .onAppear { if let selected { to.scrollTo(selected) } } // 从日历、小窗里打开的可能在很下面
+            .onChange(of: model.detailRequest) { _, new in if let new, new.action == .open { to.scrollTo(new.id, anchor: .center) } }
         }
     }
 

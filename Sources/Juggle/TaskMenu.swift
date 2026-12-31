@@ -2,9 +2,9 @@ import SwiftUI
 import JuggleCore
 import JuggleText
 
-/// 需要输入或确认的操作都交给任务面板。小窗关闭后，面板仍持有这次请求。
+/// 需要输入或确认的操作都交给任务面板，双击小窗里的任务也是去那里看它。小窗关闭后，面板仍持有这次请求。
 struct DetailRequest: Equatable {
-    enum Action: Equatable { case rename, add, delete, ignore, when(When) }
+    enum Action: Equatable { case open, rename, add, delete, ignore, when(When) }
     let id: UUID
     let action: Action
 }

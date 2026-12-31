@@ -74,8 +74,8 @@ OUT=$(IN=$SAID detached $T/bin/claude -- $Z hook claude); got >/dev/null; ok "ho
 
 echo "从对话里取任务"
 mkdir -p $JUGGLE_HOME; cat > $JUGGLE_HOME/state.json <<'J'
-{"items":[{"id":"A0000000-0000-0000-0000-000000000001","name":"metrics","note":"口径已对齐","subs":[
- {"id":"B1000000-0000-0000-0000-000000000001","name":"整理清单","queuedDir":"/w/kb"},
+{"items":[{"id":"A0000000-0000-0000-0000-000000000001","name":"metrics","memo":"只给自己看的","subs":[
+ {"id":"B1000000-0000-0000-0000-000000000001","name":"整理清单","memo":"照上次的格式\n别漏了日期","queuedDir":"/w/kb"},
  {"id":"B2000000-0000-0000-0000-000000000002","name":"没放出来的"},
  {"id":"B3000000-0000-0000-0000-000000000003","name":"做完的","done":true,"queuedDir":"/w/kb"},
  {"id":"B4000000-0000-0000-0000-000000000004","name":"还没加入的建议","suggestedBy":"claude","queuedDir":"/w/kb"}]}],
@@ -89,6 +89,8 @@ ok "别的项目看不到" "$(detached $Z tasks --dir /w/kb2)" "这个项目没�
 ok "被别的 Agent 派来的不能领" "$(detached $T/bin/claude -- /bin/sh -c "$T/bin/codex -- $Z take b100 --session z; true") $(ls $JUGGLE_HOME/claims 2>/dev/null)" "只有人直接打开的对话才能领取。 "
 ok "认得出是哪个对话来领" "$(CLAUDE_CODE_SESSION_ID=c9 detached $T/bin/claude -- $Z take b100 | head -1) $(sub)" "已领取。 took c9 B100 "
 ok "领走后就不再列出，也领不到第二次" "$(detached $Z tasks --dir /w/kb) $(detached $Z take b100 --session y)" "这个项目没有等着取的子任务。 没有编号是 b100 的子任务，可能已经被领走或收回。"
+rm -rf $JUGGLE_HOME/claims; OUT=$(detached $Z take b100 --session m1); got >/dev/null
+ok "带上子任务的备注，换行还在；任务的备注不带" "$(echo "$OUT" | grep -A1 '备注' | tr '\n' '|') $(echo "$OUT" | grep -c 只给自己看的)" "备注：照上次的格式|别漏了日期| 0"
 ok "没放出来的领不到" "$(detached $Z take b200 --session y)" "没有编号是 b200 的子任务，可能已经被领走或收回。"
 detached $Z suggest b100 "画关系图" >/dev/null; ok "领了之后可以提建议" "$(sub)" "suggested  B100 画关系图"
 rm -rf $JUGGLE_HOME/claims
